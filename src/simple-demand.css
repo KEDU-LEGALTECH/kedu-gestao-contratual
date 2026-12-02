@@ -42,6 +42,9 @@
 @media(max-width:850px) { .received-review { grid-template-columns:1fr; } .received-preview iframe { height:480px; } }
 .demand-report { display: grid; gap: 12px; }
 .demand-report-next { margin: 0; padding: 10px 12px; border-left: 3px solid var(--blue); background: var(--bg); }
+.demand-report-scope { padding: 12px 14px; border: var(--border); border-radius: 8px; background: var(--bg); color: var(--ink); }
+.demand-report-scope strong { font-size: 13px; }
+.demand-report-scope p { margin: 6px 0 0; font-size: 13px; line-height: 1.6; }
 .demand-report .report-erro > summary { color: #b4433a; }
 .demand-report .report-aviso > summary { color: var(--muted); }
 .fold { margin-bottom: 14px; padding: 14px 18px; }

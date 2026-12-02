@@ -8,7 +8,7 @@ import { receiveGlpiDemands } from "./glpi-intake.js";
 import { scheduleContractProcessing } from "./contract-processing.js";
 import {dailySyncTimes,latestDueSlot,scheduleTimezone} from './glpi-schedule.js';
 
-export async function ticketSource(): Promise<TicketSource> {
+export async function ticketSource(refreshPartialApprovals = false): Promise<TicketSource> {
   if (process.env.GLPI_MODE !== "real") return new DemoTicketSource();
   const previous = new Map<string, RawTicket>();
   const rows = await sql.all("SELECT external_id,payload FROM glpi_tickets WHERE mode='real'");
@@ -31,7 +31,7 @@ export async function ticketSource(): Promise<TicketSource> {
     }
     catch { /* Reimport a ticket whose local payload cannot be read. */ }
   }
-  return new RealGlpiSource(glpiConfig(), fetch, rows.map(t => t.external_id), previous);
+  return new RealGlpiSource(glpiConfig(), fetch, rows.map(t => t.external_id), previous, refreshPartialApprovals);
 }
 export function glpiStatus() {
   const config = glpiConfig();
@@ -63,7 +63,8 @@ let syncStartedAt:string|null=null;
  * A Vercel Function stops at 300 s: reading stops earlier and the tickets read so far are saved as a partial
  * sync; the next scheduled call completes it, reusing the timelines of unchanged tickets. */
 export async function syncGlpi(userId: string | null, source?: TicketSource, timeoutMs = process.env.VERCEL ? 230000 : 600000) {
-  source ??= await ticketSource();
+  // A manual sync can recover newly granted rights immediately; automatic retries are bounded daily.
+  source ??= await ticketSource(userId !== null);
   if (running) throw Error("Já existe uma sincronização em andamento.");
   running = true;
   syncStartedAt=now();

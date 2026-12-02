@@ -114,15 +114,15 @@ export function fieldsFromLines(lines:string[]) {
  return mergeExtractedFields(values,structuredIdentityFields(text));
 }
 const docxReadingProblems = new Map([
- ["DOCX descompactado excede 20 MB", "O DOCX excede o limite de 20 MB após descompactação. Envie uma cópia menor."],
- ["Revisões ou conteúdo oculto exigem conferência manual.", "O DOCX contém revisões ou elementos ocultos, inclusive possíveis imagens. Confira o original ou envie uma cópia sem esses elementos."],
- ["Conteúdo ativo não suportado.", "O DOCX contém componentes ativos ou incorporados não suportados. Confira o original ou envie uma cópia sem esses componentes."],
- ["ZIP inválido", "O arquivo não tem uma estrutura ZIP válida para DOCX. Exporte uma nova cópia em Word."],
- ["Diretório ZIP inválido", "O pacote DOCX tem uma estrutura ZIP inválida. Exporte uma nova cópia em Word."],
- ["Documento Word ausente.", "O pacote DOCX não contém o documento principal do Word. Exporte uma nova cópia em Word."],
+ ["DOCX descompactado excede 20 MB", "O DOCX excede o limite de 20 MB após descompactação. Preserve o original e encaminhe a conferência interna; a leitura automática permanece limitada por segurança."],
+ ["Revisões ou conteúdo oculto exigem conferência manual.", "O DOCX contém revisões ou elementos ocultos, inclusive possíveis imagens. Confira esses elementos no original antes de concluir a leitura."],
+ ["Conteúdo ativo não suportado.", "O DOCX contém componentes ativos ou incorporados não suportados. Encaminhe a conferência interna do original sem executar esses componentes."],
+ ["ZIP inválido", "O arquivo não tem uma estrutura ZIP válida para DOCX. Confira o original e registre a possível corrupção para análise interna."],
+ ["Diretório ZIP inválido", "O pacote DOCX tem uma estrutura ZIP inválida. Confira o original e registre a possível corrupção para análise interna."],
+ ["Documento Word ausente.", "O pacote DOCX não contém o documento principal do Word. Confira o original e encaminhe a análise interna da estrutura recebida."],
 ]);
 export function extractProcessingFile(bytes:Buffer,name:string) {
- if(!/\.docx$/i.test(name))return {text:"",fields:{},problem:"O anexo não contém texto DOCX disponível para análise. Envie uma cópia DOCX legível."};
+ if(!/\.docx$/i.test(name))return {text:"",fields:{},problem:"O anexo não contém texto DOCX disponível para este leitor. Preserve o original e utilize a leitura correspondente ao formato recebido."};
  try {
   const lines=contractParagraphs(bytes),fields=fieldsFromLines(lines),W="http://schemas.openxmlformats.org/wordprocessingml/2006/main";
   const xml=new PizZip(bytes).file("word/document.xml")!.asText();
@@ -153,6 +153,6 @@ export function extractProcessingFile(bytes:Buffer,name:string) {
  }
  catch(error){
   const problem = error instanceof Error ? docxReadingProblems.get(error.message) : undefined;
-  return {text:"",fields:{},problem:problem ?? "Não foi possível ler o DOCX com segurança. Confira o arquivo e envie uma cópia legível."};
+  return {text:"",fields:{},problem:problem ?? "Não foi possível ler o DOCX com segurança. Preserve o original e encaminhe a recuperação ou conferência interna da leitura."};
  }
 }

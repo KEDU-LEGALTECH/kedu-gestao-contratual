@@ -92,3 +92,31 @@ O workflow `.github/workflows/paddleocr-check.yml` roda sozinho de hora em hora,
 O processamento de anexos reais em runners do GitHub depende de autorização LGPD da empresa. Após essa autorização, configure o ambiente protegido `kedu-ocr`, com revisão obrigatória, e restrinja suas branches. Defina `KEDU_PG_SCHEMA`, `SUPABASE_URL` e `SUPABASE_STORAGE_BUCKET` como variáveis desse ambiente e `SUPABASE_DATABASE_URL`, `SUPABASE_CA_CERT` e `SUPABASE_SECRET_KEY` como segredos. Só então defina a variável do repositório `KEDU_OCR_WORKER_ENABLED=true` e selecione `run_worker` na execução manual.
 
 O worker usa `npm run worker` e `KEDU_ROLE=worker` para arquivos da versão atual já armazenados e marcados como aguardando OCR. Faz um ciclo com orçamento de 10 minutos, com Gemini desativado e sem agendar o GLPI. A fila compartilhada preserva os resultados anteriores e recupera jobs interrompidos pelo limite de tempo após 20 minutos. O workflow precisa estar na branch padrão do GitHub para aceitar o disparo manual.
+
+
+## Conferência e verificação da entrega
+
+A conferência automática compara os dados do contrato preenchido com a solicitação GLPI.
+O resultado de preenchimento não substitui a revisão integral de cláusulas, poderes de
+assinatura e aprovações. Comprovantes bancários permanecem como avisos separados.
+Em falhas de leitura, preserve o original e encaminhe sua recuperação ou conferência
+interna. O envio de nova versão na tela de correção é para alterações do conteúdo.
+
+A recuperação automática de aprovações recusadas pode reaproveitar o chamado sem mudança
+por até 24 horas após a tentativa. A sincronização manual verifica novamente as aprovações
+parciais imediatamente; mudanças no chamado também provocam nova consulta.
+
+`npm run production:check` seleciona a fonte por `KEDU_DATABASE`. Em PostgreSQL, abre uma
+transação somente leitura no esquema indicado por `KEDU_PG_SCHEMA`, sem importar o módulo
+que aplica migrações. Confere contas, versões ativas, homologação/hash e configuração,
+sem imprimir conexões ou credenciais. Em SQLite, declara que a consulta é local e não
+representa a produção. O comando não homologa modelos, não aprova contratos e não
+certifica a restauração do backup nem a disponibilidade dos objetos no Storage.
+Execute-o somente no ambiente autorizado com as variáveis apropriadas; não use a cópia
+SQLite para inferir a situação do Supabase.
+
+Antes de liberar à equipe, confirme com um responsável: login individual; sincronização
+e cobertura do GLPI; abertura dos originais; divergência real de taxa; leitura parcial
+sem aprovação; aviso bancário sem alteração da comparação do contrato; relatórios e
+exportações; responsável e referência de homologação dos modelos utilizados. Testes
+fictícios validam o software, mas não substituem a conferência dos documentos reais.

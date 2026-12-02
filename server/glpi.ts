@@ -42,6 +42,8 @@ export type RawTicket = {
   closed?: string;
   slaDue?: string;
   slaName?: string;
+  /** When approvals last came back partial; the ticket is read again only a day later. */
+  approvalsRetried?: string;
 };
 const glpiDate = (value: unknown) => (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(String(value ?? "")) ? String(value) : "");
 /** Dates are outside ticketHash: a new SLA deadline or solution date never marks the ticket as changed. */
@@ -471,6 +473,7 @@ export class RealGlpiSource implements TicketSource {
     private fetchImpl: typeof fetch = fetch,
     private previouslyImported: string[] = [],
     private previousTickets: ReadonlyMap<string, RawTicket> = new Map(),
+    private refreshPartialApprovals = false,
   ) {}
   async readOne(id: string, signal: AbortSignal): Promise<RawTicket> {
     if (!/^\d+$/.test(id)) throw new GlpiError("Número de chamado inválido.");
@@ -649,8 +652,12 @@ export class RealGlpiSource implements TicketSource {
     const { body: t } = await client.get(`Ticket/${id}`, { expand_dropdowns: "true" }, signal);
     if (!t || String(t.id) !== id) throw new GlpiError("Resposta inválida para o chamado GLPI " + id);
     const updated = String(t.date_mod || "");
-    // Approvals once refused (403) are read again: the token's rights may change without the ticket changing.
-    if (previous?.timelineCoverage === "complete" && previous.approvalCoverage !== "partial" && updated && previous.updated === updated) {
+    // Approvals once refused (403) are read again, at most once a day: the token's rights may change without the
+    // ticket changing, but rereading them on every sync costs the slow approval recovery for each such ticket.
+    const sinceApprovalRetry = Date.now() - Date.parse(previous?.approvalsRetried || "");
+    const approvalsSettled = previous?.approvalCoverage !== "partial" ||
+      (!this.refreshPartialApprovals && sinceApprovalRetry >= 0 && sinceApprovalRetry < 86400000);
+    if (previous?.timelineCoverage === "complete" && approvalsSettled && updated && previous.updated === updated) {
       this.reused++;
       return { ...previous, groups, status: String(t.status ?? ""), priority: String(t.priority ?? ""), ...ticketDeadlines(t) };
     }
@@ -693,6 +700,7 @@ export class RealGlpiSource implements TicketSource {
       approvalCoverage: timeline.approvalCoverage,
       timelineCoverage: incomplete ? "partial" : "complete",
       ...ticketDeadlines(t),
+      ...(timeline.approvalCoverage === "partial" ? { approvalsRetried: new Date().toISOString() } : {}),
     };
     return previous && (incomplete || timeline.approvalCoverage === "partial")
       ? preserveTimeline(result, previous, !incomplete) : result;

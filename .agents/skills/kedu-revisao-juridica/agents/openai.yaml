@@ -1,0 +1,4 @@
+interface:
+  display_name: "Revisão jurídica Kedu"
+  short_description: "Revise cláusulas e poderes com evidências verificáveis"
+  default_prompt: "Use $kedu-revisao-juridica para revisar este contrato, verificar o modelo homologado e separar achados de aprovação jurídica."

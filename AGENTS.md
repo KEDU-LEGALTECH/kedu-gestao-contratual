@@ -10,6 +10,11 @@ arquivos aguardando análise, consultar as skills pertinentes:
 - .agents/skills/kedu-conferencia-documental/SKILL.md
   Comparação com GLPI e distinção entre divergência e leitura inconclusiva.
 
+Para revisão jurídica, integridade de cláusulas, poderes de assinatura e histórico
+de aditivos, consultar .agents/skills/kedu-revisao-juridica/SKILL.md.
+A homologação deve ser comprovada para a versão e o hash usados; conferência
+de campos não equivale a aprovação jurídica.
+
 A skill .agents/skills/leitura-documentos/SKILL.md permanece preservada.
 
 Não copiar valores esperados do GLPI para os valores extraídos.

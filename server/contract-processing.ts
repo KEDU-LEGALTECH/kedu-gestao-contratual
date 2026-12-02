@@ -101,7 +101,7 @@ async function fingerprint(did:string) {
  ]);
  // Change this tag whenever a conferência rule changes: every open demand is then recalculated
  // by the next reading cycle, without anyone opening it.
- return sha256(Buffer.from(JSON.stringify(['v54-bank-support-warnings-separate',resolutions,d,templates,contracts,signed,confirmed])));
+ return sha256(Buffer.from(JSON.stringify(['v55-original-reading-guidance',resolutions,d,templates,contracts,signed,confirmed])));
 }
 export async function processingSource(did:string) {
  const demand=await sql.one("SELECT * FROM demands WHERE id=?", did);
@@ -163,8 +163,8 @@ function unreadableContractIssue(doc:any,file:any,raw:any,ticketStatus:unknown):
   const detail=e.failureDetail&&!prob.includes(e.failureDetail)?` (${e.failureDetail})`:'';
   return {missingReason:/sem conteúdo legível|em branco|vazio/i.test(prob)?'empty_source':'read_failed',message:`${prob}${detail}`};
  }
- if(e.decorative)return {missingReason:'empty_source',message:'O arquivo identificado como contrato contém apenas imagem sem contraste ou sem texto legível para o OCR. Envie uma cópia legível.'};
- return {missingReason:'read_failed',message:'O arquivo do contrato foi aberto, mas não retornou texto legível nem campos reconhecidos. Confira o original no GLPI ou envie uma cópia legível.'};
+ if(e.decorative)return {missingReason:'empty_source',message:'O arquivo identificado como contrato contém apenas imagem sem contraste ou sem texto legível para o OCR. Confira o original e encaminhe a recuperação ou conferência interna da leitura.'};
+ return {missingReason:'read_failed',message:'O arquivo do contrato foi aberto, mas não retornou texto legível nem campos reconhecidos. Confira o original no GLPI e encaminhe a recuperação ou conferência interna da leitura.'};
 }
 export async function buildProcessingPlan(did:string) {
  const [{demand:d,ticket},job]=await Promise.all([processingSource(did),sql.one("SELECT * FROM contract_processing WHERE demand_id=?", did)]);
@@ -233,7 +233,7 @@ export async function buildProcessingPlan(did:string) {
   if(partyScope.parties.length&&!partyScope.selected)add('review:parties:'+f.id,'Há mais de uma parte contratual possível. Identifique a empresa correspondente ao chamado; os CNPJs das partes não foram misturados.',{label:'Identificação da parte contratual',source:f.name});
   if(extracted.incomplete){
    const partialDetail=extracted.pages?` (${extracted.completedPages?.length||0}/${extracted.pages} páginas lidas${extracted.warnings?.[0]?' — '+extracted.warnings[0]:''})`:(extracted.warnings?.[0]?` (${extracted.warnings[0]})`:'');
-   add('review:partial:'+f.id,`A leitura foi interrompida${partialDetail}. Os trechos já lidos foram preservados, mas é necessário conferir as páginas restantes e enviar uma cópia completa legível.`,{label:'Leitura parcial',source:f.name});
+   add('review:partial:'+f.id,`A leitura foi interrompida${partialDetail}. Os trechos já lidos foram preservados, mas é necessário recuperar ou conferir internamente as páginas restantes do original.`,{label:'Leitura parcial',source:f.name});
   }
   if(extracted.needsReview && !automaticReadingCheck(extracted,role,request) && !wholeReviewed && !checkedAllFields)add("review:"+f.id,readingGuidance(extracted,role),{label:"Conferência de leitura: "+f.name,source:f.name});
   // Implausible values (labels, malformed numbers) and this portal's own identity are reading artifacts, not document data.
@@ -276,7 +276,7 @@ export async function buildProcessingPlan(did:string) {
   if(!/an[áa]lise contratual/i.test(demandType+' '+raw.title))
    add('contractMissing',`Pedido de elaboração: os anexos são documentos de apoio, propostas, relatórios ou modelos em branco, sem contrato preenchido para conferir.${incompleteCoverage?' As aprovações do chamado não puderam ser consultadas no GLPI.':''}${unknownNote} Quando o contrato preenchido for anexado, ele é conferido automaticamente.`,{label:'Aguardando elaboração do contrato',missingReason:'awaiting_drafting'});
   else if(incompleteCoverage)
-   add('contractMissing','A consulta do GLPI deixou anexos ou aprovações por verificar. Confira a conversa do chamado e o acesso da integração antes de pedir o reenvio.'+unknownNote,{label:'Consulta ao GLPI incompleta',missingReason:'coverage_partial'});
+   add('contractMissing','A consulta do GLPI deixou anexos ou aprovações por verificar. Confira a conversa do chamado e o acesso da integração para recuperar as fontes pendentes.'+unknownNote,{label:'Consulta ao GLPI incompleta',missingReason:'coverage_partial'});
   else
    add('contractMissing','Nenhum contrato foi identificado entre os anexos do chamado. Obtenha o contrato no GLPI para conferir o preenchimento.'+unknownNote,{label:'Contrato não encontrado'});
  }
@@ -575,7 +575,7 @@ export async function processContract(did:string,userId:string|null=null,downloa
       :{...(fullRead||preview),version:readerVersion,text:(fullRead||preview)?.text?.slice(0,10000)||'',fields:{},problem:(fullRead||preview)?.problem||'',method:'Identificação inicial',needsReview:false,triageOnly:true};
     }
    }
-   catch(error){file??={name:doc.name,mime:doc.mime||"application/octet-stream",bytes:Buffer.alloc(0)};extracted={version:readerVersion,text:"",fields:{},problem:file.bytes.length?"O original está disponível, mas a leitura falhou. Confira o arquivo ou envie uma cópia acessível.":"Não foi possível baixar o anexo após as tentativas de recuperação. Confira a disponibilidade no GLPI.",failureDetail:failureDetail(error),method:'inconclusiva',needsReview:false};}
+   catch(error){file??={name:doc.name,mime:doc.mime||"application/octet-stream",bytes:Buffer.alloc(0)};extracted={version:readerVersion,text:"",fields:{},problem:file.bytes.length?"O original está disponível, mas a leitura falhou. Atualize a leitura ou encaminhe a conferência interna do arquivo recebido.":"Não foi possível baixar o anexo após as tentativas de recuperação. Confira a disponibilidade no GLPI.",failureDetail:failureDetail(error),method:'inconclusiva',needsReview:false};}
    if((await sql.one("SELECT hash FROM glpi_tickets WHERE external_id=?", demand.glpi_id))?.hash!==ticket.hash)return;
    // A crashed or unavailable reader never replaces a reading that already worked; it is retried later.
    if(preservePreviousReading(cached?.extracted,extracted)){activeFiles.delete(did);continue;}

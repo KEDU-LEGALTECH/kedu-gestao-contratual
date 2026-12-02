@@ -12,6 +12,27 @@ As referências incluem protocolo de paginação, fontes por campo/formato e JSO
 
 `AGENTS.md` orienta agentes abertos na raiz do projeto. A skill anterior `leitura-documentos` foi mantida e recebeu um encaminhamento para os módulos. Nenhuma configuração de MCP, credencial, modelo ou outro perfil foi alterada.
 
+## Revisão jurídica assistida (01/12/2026)
+
+A skill `kedu-revisao-juridica` está em `.agents/skills/kedu-revisao-juridica/`.
+Use para comparar cláusulas com modelo homologado verificável, identificar inclusões,
+exclusões e alterações e conferir poderes, histórico e autorizações com evidência.
+Mantém resultados técnicos separados da decisão jurídica humana e não autoriza escritas.
+
+Exemplo: `Use $kedu-revisao-juridica para revisar o instrumento e apresentar cobertura,
+achados por cláusula e as pendências de decisão do responsável.`
+
+As referências incluem critérios de homologação e consulta PostgreSQL somente leitura,
+protocolo de revisão e formato do relatório. O inventário local de modelos é auxiliar:
+`python .agents/skills/kedu-revisao-juridica/scripts/inventariar_modelos.py --project .`.
+Não carrega `.env`, não acessa banco ou serviços e não comprova homologação.
+Os manuais originais citados como `manual_contratos.md` e `modelos_aditivo.md` ainda
+precisam ser localizados/confirmados; as regras implementadas não substituem essas fontes.
+
+No comportamento vigente desde a correção de 27/11, comprovantes bancários geram avisos
+separados (`supportWarnings`): não substituem valores/evidências do contrato nem mudam
+seu resultado. As notas históricas abaixo descrevem versões anteriores.
+
 ## Pedidos prontos
 
 Diagnóstico inicial:

@@ -18,7 +18,7 @@ export function readingGuidance(reading:{fields?:Record<string,string[]>;confide
  const ambiguous=Object.entries(reading.fields||{}).filter(([,values])=>new Set(values.map(norm)).size>1).map(([key])=>inputLabels[key]||key);
  if(ambiguous.length)return 'Mais de um valor encontrado: '+ambiguous.join(', ')+'. Confira qual pertence ao documento e à parte correta.';
  if(reading.formulaCount)return `Planilha com ${reading.formulaCount} fórmulas. Os resultados calculados não foram adotados; confira os campos e os cálculos no original.`;
- if(!Object.keys(reading.fields||{}).length)return 'Nenhum campo reconhecido. Selecione o trecho relevante para uma nova leitura ou envie uma cópia mais nítida.';
+ if(!Object.keys(reading.fields||{}).length)return 'Nenhum campo reconhecido. Confira o original e selecione o trecho relevante para uma nova leitura. Se persistir, encaminhe a conferência interna do arquivo recebido.';
  if(typeof reading.confidence==='number'&&reading.confidence<85)return 'Há trechos com baixa confiança de OCR. Confira os campos abaixo ou delimite a região para reler.';
  return 'Os campos ainda não têm confirmação suficiente. Confira somente os valores pendentes com o original.';
 }

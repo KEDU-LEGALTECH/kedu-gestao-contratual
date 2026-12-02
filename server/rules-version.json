@@ -1,5 +1,5 @@
 {
-  "tag": "v54-bank-support-warnings-separate",
+  "tag": "v55-original-reading-guidance",
   "files": {
     "server/assisted-visual-evidence.ts": "452fd0e18568c5b2aa08a5b7c3c2aa1ea89353c0ebf2052d5b327308c64372ef",
     "server/attachment-analysis.ts": "fb74dee336224ec2b5729f831701843a2b9a7f4ea1367f848763b8aac3fe19cf",
@@ -10,7 +10,7 @@
     "server/comparison-sources.ts": "3fb5f9bd96b955433719033c4f016a42f94cc67225588f85a3933560b6bfb443",
     "server/contextual-layout-fields.ts": "cf59e0b8f953d87cb3539211d7319c05c6227f8cc7a1f00faab6a60ef812deff",
     "server/contract-parties.ts": "36b2820fbcb4b96cdfbd26ccd8f145782cbd5274c874c3d377484f7019c6ddb2",
-    "server/contract-processing.ts": "e19658c5a24665cc539a27530f399d63c3359d663ec9299c5b55902790647d95",
+    "server/contract-processing.ts": "a696cd6b7750789f89d4b2e084c70bec90520b62d35a75123a28f755c95b364e",
     "server/contract-reading-scope.ts": "97a8598006ea443c9777b500cba717d159c838e434dd5d654a42898235c481f1",
     "server/document-evidence.ts": "b2016d1c133848b0cfd18742f57b7ed29961520c3b2c9f2cf03dad1085ab0cb8",
     "server/explicit-contract-total.ts": "ab428f3ba937f0184ddd2ee9fcad2ffaa8111260bc92ebab510e3c5ca08874f8",
@@ -18,7 +18,7 @@
     "server/glpi-analysis.ts": "6f8c18375feaa32b599ebaf5a4df378756e71cc239bf8851974f1725d2cbab0a",
     "server/guided-confirmation.ts": "b7157ede8327b445826eaec6cb24da64d94fce61c12e9853940ff94818be5402",
     "server/identity-evidence.ts": "6d51bd76f76a7e4e36f95c70382b43b3b719484c1f2735f5c63aa34b1df57d88",
-    "server/processing-extract.ts": "4388c34b84ba648e8b91e9889929752ed8230a50b741710bb96fba2cbfde9c47",
+    "server/processing-extract.ts": "9b4cf23e6119ff055313517040951a78d658ad5d9b3ecfc17ff73cca285183f0",
     "server/processing-status.ts": "ea4eb12b80cc33c2ec9ee08e6a311a460b0d933db711e1facd2f71d9f6f6a236",
     "server/qualification-reading.ts": "159304734e38f70802a9a107476ef0e3e8726bca40b06ab1d813175db4af620d",
     "server/reading-doubt.ts": "813b72d2ab1f3cfb9d32778429e8c41e1d375a9c6b3fbbdc4cb6739b8efcc0bd",
@@ -31,11 +31,11 @@
     "server/text-recovery.ts": "a8ed1a62aae4e473dc9032b9b6d37a593898e44de4e3dff86cd92f83bceec7d6",
     "server/verified-field-evidence.ts": "524a4396cf17292c8eef1890db5d581dc22e64639d55fb8e4d21685138add04c",
     "shared/data-validation.ts": "0ebb155ec194e536ef404c5006059fb6f6e398d2c151294f947e1b9dd6588b5d",
-    "shared/demand-report.ts": "5407fca77df623db4194665ef3e79da2eb1f02c611254ef32a02079e6a02dea6",
+    "shared/demand-report.ts": "d0b76010e2690fee9e4102c3e25292e6c1a875d452e0b582356f23778cfff276",
     "shared/document-heading.ts": "b449c30d7786cd05cc80b68225bb619ad108639a49d20dbb7eadcf904b11a32d",
     "shared/extenso.ts": "b353e4665e98183b629178d1332e2a9ab826cb5a39b597b07153fd1adf6cca0d",
     "shared/official-fields.ts": "6d3f14a8e074ef0ff9ed4b5c80ee65a45aae05b0a04a5d4a2af616ba33e3fe9e",
-    "shared/pending-reason.ts": "9ed9df52cd4d192e07a5f86f262965cd300311a8a6cdc18951d1ef71a45d9120",
+    "shared/pending-reason.ts": "8bfba951e2dc3380b9a2d44b57052f8401bd88fead8fe52dc924a016dda79061",
     "shared/request-policy.ts": "bc2f1f4bf1a630d83674f79ef7c79338e4afcf79a93ac4f2d4b25bfccea67b93",
     "shared/state-name.ts": "9bf9a4b39f1b4943e865f7ae99106a6909e16763e3d2f374b4d29d67b2656de5",
     "shared/value-comparison.ts": "dfceff4c5f57afa2027facd9e4472c21d8657fb25a4f524070862c4c3f043222"
