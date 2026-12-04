@@ -7,8 +7,11 @@ import { organizations } from "./organizations.js";
 import { receiveGlpiDemands } from "./glpi-intake.js";
 import { scheduleContractProcessing } from "./contract-processing.js";
 import {dailySyncTimes,latestDueSlot,scheduleTimezone} from './glpi-schedule.js';
+import { createHash } from 'node:crypto';
+import {claimSyncLease,releaseSyncLease,sharedSyncStatus,readSyncCycle,saveSyncCycle,type SyncCycle} from './glpi-sync-state.js';
+import type { GlpiBatchOptions } from './glpi.js';
 
-export async function ticketSource(refreshPartialApprovals = false): Promise<TicketSource> {
+export async function ticketSource(refreshPartialApprovals = false, batch?: GlpiBatchOptions, retryIds: string[] = []): Promise<TicketSource> {
   if (process.env.GLPI_MODE !== "real") return new DemoTicketSource();
   const previous = new Map<string, RawTicket>();
   const rows = await sql.all("SELECT external_id,payload FROM glpi_tickets WHERE mode='real'");
@@ -31,9 +34,9 @@ export async function ticketSource(refreshPartialApprovals = false): Promise<Tic
     }
     catch { /* Reimport a ticket whose local payload cannot be read. */ }
   }
-  return new RealGlpiSource(glpiConfig(), fetch, rows.map(t => t.external_id), previous, refreshPartialApprovals);
+  return new RealGlpiSource(glpiConfig(), fetch, [...new Set([...retryIds, ...rows.map(t => t.external_id)])], previous, refreshPartialApprovals, batch);
 }
-export function glpiStatus() {
+export async function glpiStatus() {
   const config = glpiConfig();
   const mode = process.env.GLPI_MODE === "real" ? "real" : "demo";
   return {
@@ -45,8 +48,8 @@ export function glpiStatus() {
     dailyTimes: dailySyncTimes(),
     scheduleTimezone,
     readOnly: true,
-    running,
-    startedAt: syncStartedAt,
+    ...await sharedSyncStatus(sql),
+    progress: await readSyncCycle(sql).then(cycle => cycle ? { processed: cycle.processed, total: cycle.total, pending: cycle.pending.length } : null),
   };
 }
 async function context() {
@@ -56,22 +59,42 @@ async function context() {
   };
 }
 let running = false;
-let syncStartedAt:string|null=null;
+export class GlpiSyncBusyError extends Error {
+  status = 409;
+  constructor() { super('Já existe uma sincronização em andamento.'); }
+}
 /** Imports tickets into a staging table. Idempotent by ticket id + content hash.
  * External changes never overwrite local demands, data or approvals: they are recorded as a new
  * immutable version and flagged for human review.
  * A Vercel Function stops at 300 s: reading stops earlier and the tickets read so far are saved as a partial
  * sync; the next scheduled call completes it, reusing the timelines of unchanged tickets. */
 export async function syncGlpi(userId: string | null, source?: TicketSource, timeoutMs = process.env.VERCEL ? 230000 : 600000) {
-  // A manual sync can recover newly granted rights immediately; automatic retries are bounded daily.
-  source ??= await ticketSource(userId !== null);
-  if (running) throw Error("Já existe uma sincronização em andamento.");
+  if (running) throw new GlpiSyncBusyError();
   running = true;
-  syncStartedAt=now();
+  let lease: string | null = null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const summary = { read: 0, created: 0, changed: 0, unchanged: 0, linkedChanged: 0, demandsCreated: 0, schools: { created: 0, matched: 0, skipped: 0, conflicts: 0 } };
   try {
+    lease = await claimSyncLease(sql, id(), timeoutMs);
+    if (!lease) throw new GlpiSyncBusyError();
+    let cycle: SyncCycle | null = null;
+    let retryIds: string[] = [];
+    let scope = '';
+    if (!source && process.env.GLPI_MODE === 'real') {
+      const {url,groups,groupIds,actorTypes,maxTickets,includePending,maxPending,includeOpen,maxOpen} = glpiConfig();
+      scope = createHash('sha256').update(JSON.stringify({url,groups,groupIds,actorTypes,maxTickets,includePending,maxPending,includeOpen,maxOpen})).digest('hex');
+      cycle = await readSyncCycle(sql);
+      if (cycle?.scope !== scope) cycle = null;
+      if (cycle && !cycle.pending.length) {
+        // A failed, never-imported ticket may have left the recent-ticket quota.
+        // Keep it in the next discovery rather than dropping it with the cursor.
+        retryIds = cycle.failures;
+        cycle = null;
+      }
+    }
+    // Manual calls also continue the pending work, while immediately retrying partial approval rights.
+    source ??= await ticketSource(userId !== null, scope ? { pending: cycle?.pending, limit: 100 } : undefined, retryIds);
     let tickets: RawTicket[];
     try {
       tickets = await source.read(controller.signal);
@@ -85,8 +108,23 @@ export async function syncGlpi(userId: string | null, source?: TicketSource, tim
     const returned = new Set(tickets.map(ticket => ticket.externalId));
     const failures = [...new Set(source.failures)].filter(ticketId => !returned.has(ticketId));
     const reused = source.reused ?? 0;
+    const diagnostics = source.failureDetails ?? [];
+    const batch = source.batch;
+    const allFailures = [...new Set([...(cycle?.failures ?? []), ...failures])];
+    const incomplete = [...new Set([...(cycle?.incomplete ?? []), ...tickets.filter(t => !t.documentsAvailable).map(t => t.externalId)])];
+    const pending = batch?.remaining ?? [];
+    const processed = (cycle?.processed ?? 0) + (batch?.attempted ?? tickets.length + failures.length);
+    const total = cycle?.total ?? batch?.total ?? processed;
+    const nextCycle: SyncCycle | null = scope && (pending.length || allFailures.length || incomplete.length) ? {
+      scope, pending, failures: allFailures, incomplete, processed, total, startedAt: cycle?.startedAt ?? now(),
+    } : null;
+    const mode = source.mode;
     const ctx = await context();
     await sql.transaction(async () => {
+      // Lock the lease row while saving. A stale invocation may never commit over
+      // the work list already owned by a newer invocation after expiration.
+      if (!(await sql.run('UPDATE settings SET value=value WHERE key=? AND value=?', 'glpiSyncLease:v1', lease)).changes)
+        throw Error('A sincronização perdeu sua reserva; o lote não foi salvo. Tente novamente.');
       for (const ticket of tickets) {
         const hash = ticketHash(ticket);
         const payload = JSON.stringify(ticket);
@@ -94,7 +132,7 @@ export async function syncGlpi(userId: string | null, source?: TicketSource, tim
         const existing = await sql.one("SELECT * FROM glpi_tickets WHERE external_id=?", ticket.externalId);
         const stamp = now();
         if (!existing) {
-          await sql.run("INSERT INTO glpi_tickets VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", ticket.externalId, source.mode, ticket.title.slice(0, 300), ticket.status, hash, payload, analysis, "novo", null, stamp, stamp, null);
+          await sql.run("INSERT INTO glpi_tickets VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", ticket.externalId, mode, ticket.title.slice(0, 300), ticket.status, hash, payload, analysis, "novo", null, stamp, stamp, null);
           await sql.run("INSERT INTO glpi_ticket_versions VALUES(?,?,?,?,?)", id(), ticket.externalId, hash, payload, stamp);
           summary.created++;
         } else if (existing.hash === hash || existing.hash === ticketHash({...ticket, documentsAvailable: !ticket.documentsAvailable})) {
@@ -112,20 +150,25 @@ export async function syncGlpi(userId: string | null, source?: TicketSource, tim
           }
         }
       }
-      if (source.mode === "real") summary.schools = await importGlpiSchools(userId, false);
-      if (source.mode === "real") summary.demandsCreated = (await receiveGlpiDemands(userId, false)).created;
-      const organizationsLinked = source.mode === "real" ? await linkPendingOrganizations(userId) : 0;
-      await sql.run("INSERT INTO sync_logs VALUES(?,?,?,?,?)", id(), failures.length ? "Parcial" : "Concluído", summary.created, `${source.mode === "real" ? "GLPI (somente leitura)" : "Demonstração"}: ${summary.read} lidos, ${summary.created} novos, ${summary.changed} alterados (${summary.linkedChanged} já vinculados), ${summary.unchanged} sem alteração. Escolas: ${summary.schools.created} novas, ${summary.schools.conflicts} divergências de nome, ${summary.schools.skipped} chamados sem cadastro automático, ${organizationsLinked} demandas vinculadas à organização. Cadastros existentes preservados.` +
-          (source.mode === "real" ? ` Linhas do tempo reaproveitadas: ${reused}. Aprovações com cobertura parcial: ${tickets.filter(t => t.approvalCoverage === "partial").length}.` : "") +
-          (failures.length ? ` Chamados não atualizados: ${failures.length} (${failures.slice(0, 12).join(", ")}${failures.length > 12 ? ", …" : ""}).` : ""), now());
+      if (mode === "real") summary.schools = await importGlpiSchools(userId, false);
+      if (mode === "real") summary.demandsCreated = (await receiveGlpiDemands(userId, false)).created;
+      const organizationsLinked = mode === "real" ? await linkPendingOrganizations(userId) : 0;
+      // The work list moves only in the same transaction that saves the imported tickets.
+      if (scope && batch) await saveSyncCycle(sql, nextCycle);
+      await sql.run("INSERT INTO sync_logs VALUES(?,?,?,?,?)", id(), allFailures.length || pending.length || incomplete.length ? "Parcial" : "Concluído", summary.created, `${mode === "real" ? "GLPI (somente leitura)" : "Demonstração"}: ${summary.read} lidos, ${summary.created} novos, ${summary.changed} alterados (${summary.linkedChanged} já vinculados), ${summary.unchanged} sem alteração. Escolas: ${summary.schools.created} novas, ${summary.schools.conflicts} divergências de nome, ${summary.schools.skipped} chamados sem cadastro automático, ${organizationsLinked} demandas vinculadas à organização. Cadastros existentes preservados.` +
+          (mode === "real" ? ` Linhas do tempo reaproveitadas: ${reused}. Aprovações com cobertura parcial: ${tickets.filter(t => t.approvalCoverage === "partial").length}.` : "") +
+          (batch ? ` Ciclo: ${processed}/${total} consultados; ${pending.length} aguardam o próximo lote.` : '') +
+          (incomplete.length ? ` Consulta de documentos incompleta em ${incomplete.length} chamado(s) no ciclo; cobertura e cópias anteriores preservadas.` : '') +
+          (allFailures.length ? ` Chamados não atualizados no ciclo: ${allFailures.length} (${allFailures.slice(0, 12).join(", ")}${allFailures.length > 12 ? ", …" : ""}); serão tentados no próximo ciclo.` : "") +
+          (diagnostics.length ? ` Falhas de consulta: ${diagnostics.slice(0, 12).map(f => `${f.path}: ${f.reason}${f.status ? ` (HTTP ${f.status})` : ''}`).join('; ')}.` : ''), now());
     });
     await auditAsync(null, userId, `Sincronização GLPI ${source.mode}: ${summary.created} novos, ${summary.changed} alterados`);
     if(source.mode==="real")await scheduleContractProcessing();
-    return { ...summary, reused, failedTickets: failures };
+    return { ...summary, reused, failedTickets: failures, pendingTickets: pending.length, incompleteTickets: incomplete.length, cycleComplete: !pending.length && !allFailures.length && !incomplete.length, failureDetails: diagnostics };
   } finally {
     clearTimeout(timer);
-    running = false;
-    syncStartedAt=null;
+    try { if (lease) await releaseSyncLease(sql, lease); }
+    finally { running = false; }
   }
 }
 export function scheduleMinutes() {
@@ -136,10 +179,13 @@ export function scheduleMinutes() {
  * The lease prevents simultaneous dispatch and permits retry after failure or restart. */
 async function claimDueSlot(times: string[]) {
   const slot = latestDueSlot(new Date(), times);
-  if (!slot || running) return false;
+  if (!slot || running || (await sharedSyncStatus(sql)).running) return false;
   const due=new Date(slot+'-03:00').toISOString();
   const success=await sql.one("SELECT created FROM sync_logs WHERE status='Concluído' ORDER BY created DESC LIMIT 1");
-  if(success?.created>=due)return false;
+  // A manual run can start a new cycle after today's slot was completed.
+  // Pending work must still be continued by the scheduler.
+  const cycle = await readSyncCycle(sql);
+  if(success?.created>=due && !cycle?.pending.length && !cycle?.failures.length && !cycle?.incomplete?.length)return false;
   const key='glpiSyncSlot:'+slot,stamp=now();
   const claim=await sql.run("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE settings.value<?", key, stamp, new Date(Date.now()-10*60000).toISOString());
   return claim.changes > 0;
@@ -149,9 +195,14 @@ export async function runDueSync() {
   const times = dailySyncTimes();
   // The reason tells the scheduler log why nothing ran, without exposing configuration values.
   if (!times.length) return { synced: false, reason: "no_times" };
-  if (running) return { synced: false, reason: "running" };
+  if (running || (await sharedSyncStatus(sql)).running) return { synced: false, reason: "running" };
   if (!await claimDueSlot(times)) return { synced: false, reason: "not_due" };
-  return { synced: true, summary: await syncGlpi(null) };
+  try { return { synced: true, summary: await syncGlpi(null) }; }
+  catch (error) {
+    // Another instance may win between checking the status and claiming the lease.
+    if (error instanceof GlpiSyncBusyError) return { synced: false, reason: 'running' };
+    throw error;
+  }
 }
 /** Daily slots in Brasilia time take precedence over the optional interval.
  * Changes to GLPI_SYNC_TIMES are loaded when the backend restarts. */

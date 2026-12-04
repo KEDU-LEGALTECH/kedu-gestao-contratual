@@ -364,9 +364,12 @@ test("Validação cruzada aponta taxa, CNPJ e razão social divergentes do chama
 test('status de sincronização é limpo quando uma tentativa termina com falha',async()=>{
  const {glpiStatus}=await import('../server/glpi-sync.js');
  let rejectRead!:(e:Error)=>void;
- const attempt=syncGlpi('u0',{mode:'demo',read:()=>new Promise((_resolve,reject)=>{rejectRead=reject;})});
- assert.equal(glpiStatus().running,true);assert.ok(glpiStatus().startedAt);
+ let reading!:()=>void;
+ const started=new Promise<void>(resolve=>{reading=resolve;});
+ const attempt=syncGlpi('u0',{mode:'demo',read:()=>new Promise((_resolve,reject)=>{rejectRead=reject;reading();})});
+ await started;
+ assert.equal((await glpiStatus()).running,true);assert.ok((await glpiStatus()).startedAt);
  rejectRead(Error('Falha simulada de rede'));
  await assert.rejects(attempt,/Falha simulada/);
- assert.equal(glpiStatus().running,false);assert.equal(glpiStatus().startedAt,null);
+ assert.equal((await glpiStatus()).running,false);assert.equal((await glpiStatus()).startedAt,null);
 });
