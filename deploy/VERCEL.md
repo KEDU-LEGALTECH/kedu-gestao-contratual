@@ -8,10 +8,18 @@ O trabalho em segundo plano não fica rodando: o **agendador do próprio Supabas
 
 | Rota | Agenda | O que faz |
 |---|---|---|
-| `/api/cron/glpi-sync` | a cada 15 min | sincroniza o GLPI quando um horário de `GLPI_SYNC_TIMES` passou sem sincronização concluída; a trava no banco impede execuções simultâneas. A leitura do GLPI para em 230 s: o que foi lido é salvo como sincronização parcial e a chamada seguinte completa o resto, reaproveitando os chamados sem mudança (medido: mediana de 173 s, máximo de 583 s) |
+| `/api/cron/glpi-sync` | a cada 15 min | sincroniza o GLPI quando um horário de `GLPI_SYNC_TIMES` passou sem sincronização concluída. Cada execução consulta até 100 chamados e respeita o limite de leitura de 230 s. A lista restante fica no banco e a chamada seguinte continua desse ponto, sem refazer a descoberta do ciclo. Falhas de um chamado não impedem os seguintes. |
 | `/api/cron/reading` | a cada 15 min | retoma leituras paradas há mais de 20 min, enfileira o que falta ler e lê documentos por até `READING_CYCLE_SECONDS` (padrão 180 s na Vercel) |
 
 As rotas só respondem com `Authorization: Bearer <CRON_SECRET>`. A fila fica no banco com trava: execuções sobrepostas não leem o mesmo documento.
+
+### Continuação e diagnóstico da sincronização GLPI
+
+A sincronização manual e a automática usam a mesma reserva em `settings` (`glpiSyncLease:v1`). O status da tela consulta essa reserva, compartilhada entre as instâncias. Ela expira após pelo menos 15 minutos se uma função for encerrada sem liberar; uma execução antiga não pode liberar a reserva de outra.
+
+O ciclo fica em `glpiSyncCycle:v1`, com IDs pendentes, contadores e falhas. A continuação só avança na mesma transação que salva os chamados: uma falha de gravação reverte ambas. Os grupos autorizados são verificados novamente na continuação. Mudanças no escopo da integração iniciam um novo ciclo. Ao terminar a lista, o ciclo seguinte volta a descobrir chamados novos e a tentar os que falharam; cobertura incompleta e cópias anteriores continuam preservadas.
+
+O histórico distingue chamados ainda não consultados, chamados com falha e consulta de documentos incompleta. Inclui amostras da etapa e do motivo (HTTP 401/403, DNS, conexão, timeout ou limite da execução), sem tokens, corpos de resposta ou texto dos documentos. `Parcial` exige verificar esses motivos; não comprova falha do OCR. Não é necessária nova variável de ambiente nem migração para este controle: são usadas entradas na tabela `settings` já existente.
 
 ## Leitura de documentos: digitais na Vercel, OCR só com PaddleOCR
 

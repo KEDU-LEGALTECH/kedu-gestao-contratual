@@ -84,6 +84,21 @@ export interface TicketSource {
   read(signal: AbortSignal): Promise<RawTicket[]>;
   failures?: string[];
   reused?: number;
+  failureDetails?: GlpiFailure[];
+  batch?: { remaining: string[]; total: number; attempted: number };
+}
+
+export type GlpiFailure = { ticketId: string; path: string; reason: string; status?: number };
+export type GlpiBatchOptions = { pending?: string[]; limit: number };
+/** Diagnostic labels contain neither response bodies, document text nor credentials. */
+export function glpiFailure(ticketId: string, path: string, error: unknown, signal?: AbortSignal): GlpiFailure {
+  const status = error instanceof GlpiError ? error.status : undefined;
+  const message = error instanceof Error ? error.message : '';
+  const reason = signal?.aborted ? 'limite_da_execucao' : status === 403 ? 'permissao_negada' :
+    status === 401 ? 'autenticacao' : /timeout|tempo limite|TimeoutError/i.test(message) ? 'tempo_limite' :
+    /ENOTFOUND|EAI_AGAIN/.test(message) ? 'dns' : /fetch failed|ENETUNREACH|ECONN|UND_ERR/.test(message) ? 'conexao' :
+    status ? 'erro_http' : 'erro_de_consulta';
+  return { ticketId, path, reason, ...(status ? { status } : {}) };
 }
 
 export function glpiConfig(env = process.env): GlpiConfig {
@@ -409,7 +424,8 @@ async function recoverApprovalTimeline(
 }
 
 /** Enumerate attachments only through the ticket and its accessible timeline entries. */
-export async function readTicketTimeline(client: GlpiClient, ticketId: string, signal: AbortSignal, globalValidation?: unknown) {
+export async function readTicketTimeline(client: GlpiClient, ticketId: string, signal: AbortSignal, globalValidation?: unknown,
+  onFailure?: (failure: GlpiFailure) => void) {
   const documentIds = new Set<string>();
   const documentLinks: Record<string, string[]> = {};
   const messageAuthors: Record<string, string> = {};
@@ -421,6 +437,7 @@ export async function readTicketTimeline(client: GlpiClient, ticketId: string, s
     try {
       return await client.list(path, path.endsWith("/Document_Item") ? {} : {expand_dropdowns: "true"}, Infinity, signal);
     } catch (error) {
+      onFailure?.(glpiFailure(ticketId, path, error, signal));
       if (signal.aborted) throw error;
       if (approval) approvalsPartial = true;
       if (!(approval && error instanceof GlpiError && error.status === 403)) complete = false;
@@ -468,12 +485,15 @@ export class RealGlpiSource implements TicketSource {
   mode = "real" as const;
   failures: string[] = [];
   reused = 0;
+  failureDetails: GlpiFailure[] = [];
+  batch?: TicketSource['batch'];
   constructor(
     private config: GlpiConfig,
     private fetchImpl: typeof fetch = fetch,
     private previouslyImported: string[] = [],
     private previousTickets: ReadonlyMap<string, RawTicket> = new Map(),
     private refreshPartialApprovals = false,
+    private batchOptions?: GlpiBatchOptions,
   ) {}
   async readOne(id: string, signal: AbortSignal): Promise<RawTicket> {
     if (!/^\d+$/.test(id)) throw new GlpiError("Número de chamado inválido.");
@@ -495,6 +515,8 @@ export class RealGlpiSource implements TicketSource {
   async read(signal: AbortSignal) {
     this.failures = [];
     this.reused = 0;
+    this.failureDetails = [];
+    this.batch = undefined;
     const problems = configProblems(this.config);
     if (problems.length) throw new GlpiError("Configuração do GLPI incompleta: " + problems.join("; ") + ".");
     const client = new GlpiClient(this.config, this.fetchImpl);
@@ -502,12 +524,17 @@ export class RealGlpiSource implements TicketSource {
     try {
       const groups = await this.groups(client, signal);
       const ids = new Map<string, Set<string>>();
+      let selected: string[];
+      if (this.batchOptions?.pending?.length) {
+        // Resume the saved work list; authorization is still checked against GLPI.
+        selected = [...this.batchOptions.pending];
+      } else {
       for (const group of groups) {
         for (const id of await this.recentIds(client, group.id, signal)) {
           ids.set(id, (ids.get(id) || new Set()).add(group.name));
         }
       }
-      const selected = [...ids.keys()].sort((a, b) => BigInt(a) > BigInt(b) ? -1 : BigInt(a) < BigInt(b) ? 1 : 0).slice(0, this.config.maxTickets);
+      selected = [...ids.keys()].sort((a, b) => BigInt(a) > BigInt(b) ? -1 : BigInt(a) < BigInt(b) ? 1 : 0).slice(0, this.config.maxTickets);
       // Separate quota: an older pending ticket must not be displaced by recent closed tickets.
       if(this.config.includePending)for(const pending of await this.statusIds(client,groups,signal)){
         ids.set(pending.id,new Set([...(ids.get(pending.id)||[]),...pending.groups]));
@@ -522,22 +549,26 @@ export class RealGlpiSource implements TicketSource {
       // Refresh imported tickets outside the recent window, including reopened tickets.
       for(const id of this.previouslyImported)
         if(!selected.includes(id)&&/^\d+$/.test(id))selected.push(id);
+      }
       const tickets: RawTicket[] = [];
       let cursor = 0;
-      await Promise.all(Array.from({length: Math.min(4, selected.length)}, async () => {
-        while (!signal.aborted && cursor < selected.length) {
+      const limit = this.batchOptions ? Math.max(1, Math.min(100, Math.floor(this.batchOptions.limit) || 100)) : selected.length;
+      await Promise.all(Array.from({length: Math.min(4, selected.length, limit)}, async () => {
+        while (!signal.aborted && cursor < Math.min(selected.length, limit)) {
           const id = selected[cursor++];
           try {
             const ticketSignal = AbortSignal.any([signal, AbortSignal.timeout(90000)]);
             const allowed = ids.get(id) ?? new Set(await this.authorizedGroups(client, groups, id, ticketSignal));
             if (allowed.size) tickets.push(await this.ticket(client, id, [...allowed], ticketSignal, this.previousTickets.get(id)));
-          } catch {
+          } catch (error) {
             this.failures.push(id);
+            this.recordFailure(glpiFailure(id, `Ticket/${id}`, error, signal));
           }
         }
       }));
-      if (signal.aborted) this.failures.push(...selected.slice(cursor));
-      if (!tickets.length && this.failures.length) {
+      if (this.batchOptions) this.batch = { remaining: selected.slice(cursor), total: selected.length, attempted: cursor };
+      else if (signal.aborted) this.failures.push(...selected.slice(cursor));
+      if (!this.batchOptions && !tickets.length && this.failures.length) {
         signal.throwIfAborted();
         throw new GlpiError(`Não foi possível atualizar os chamados GLPI (${this.failures.length} falha(s)).`);
       }
@@ -547,6 +578,10 @@ export class RealGlpiSource implements TicketSource {
     } finally {
       await client.close();
     }
+  }
+  private recordFailure(failure: GlpiFailure) {
+    // Bounded diagnostics; coverage and failed IDs remain complete separately.
+    if (this.failureDetails.length < 100) this.failureDetails.push(failure);
   }
   private async authorizedGroups(client: GlpiClient, groups: {id:number;name:string}[], id: string, signal: AbortSignal) {
     const links = await client.list(`Ticket/${id}/Group_Ticket`, {}, Infinity, signal);
@@ -661,7 +696,7 @@ export class RealGlpiSource implements TicketSource {
       this.reused++;
       return { ...previous, groups, status: String(t.status ?? ""), priority: String(t.priority ?? ""), ...ticketDeadlines(t) };
     }
-    const timeline = await readTicketTimeline(client, id, signal, t.global_validation);
+    const timeline = await readTicketTimeline(client, id, signal, t.global_validation, failure => this.recordFailure(failure));
     const documents: RawTicket["documents"] = [];
     let documentsAvailable = timeline.complete;
     for (const documentId of timeline.documentIds) {
@@ -674,6 +709,7 @@ export class RealGlpiSource implements TicketSource {
           sha1: String(doc?.sha1sum || ""),
         });
       } catch (error) {
+        this.recordFailure(glpiFailure(id, `Document/${documentId}`, error, signal));
         if (signal.aborted) throw error;
         documentsAvailable = false;
         documents.push({id: documentId, name: "Documento " + documentId, mime: "", sha1: ""});

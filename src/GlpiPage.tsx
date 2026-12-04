@@ -56,7 +56,7 @@ export function GlpiPage({ data, can, action, api, busy, open }: Props) {
   async function synchronize(){
     if(isSyncing)return;
     setSyncing(true);
-    await action(async()=>{try{await api('/sync',{});}finally{setSyncing(false);await refresh();}},'Sincronização concluída. Dados locais preservados.');
+    await action(async()=>{try{await api('/sync',{});}finally{setSyncing(false);await refresh();}},'Lote de sincronização processado. Consulte o histórico para verificar pendências.');
   }
   const ticket = tickets.find((t) => t.external_id === selected);
   const normalize=(value:string)=>value.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
@@ -86,6 +86,7 @@ export function GlpiPage({ data, can, action, api, busy, open }: Props) {
           {can("sync") && <button className="primary" disabled={busy||isSyncing} aria-busy={isSyncing} onClick={synchronize}><RefreshCw size={16} aria-hidden="true" />{isSyncing?'Sincronizando…':'Sincronizar agora'}</button>}
         </div>
         <p className="muted glpi-sync-note">Importa chamados e documentos. As informações do GLPI são preservadas.</p>
+        {status?.progress?.pending > 0 && <p className="muted" role="status">Ciclo em andamento: {status.progress.processed} de {status.progress.total} chamados consultados. Faltam {status.progress.pending}; a próxima sincronização continua desse ponto.</p>}
         {status?.problems?.length > 0 && (
           <div className="inline-warning">
             <TriangleAlert size={16} aria-hidden="true" /> Configuração pendente no servidor:{" "}

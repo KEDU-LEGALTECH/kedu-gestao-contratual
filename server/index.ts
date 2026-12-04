@@ -1262,9 +1262,9 @@ app.put("/api/users/:id/access", async (req: any, res) => {
   await auditAsync(null, req.user.id, (active ? "Acesso de usuário reativado: " : "Acesso de usuário desativado; sessões revogadas: ") + u.id);
   res.json({ ok: true });
 });
-app.get("/api/glpi/status", (req: any, res) => {
+app.get("/api/glpi/status", async (req: any, res) => {
   permit(req.user, "sync");
-  res.json(glpiStatus());
+  res.json(await glpiStatus());
 });
 app.post("/api/glpi/schools/import", async (req: any, res) => {
   permit(req.user, "schools");
