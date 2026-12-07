@@ -423,6 +423,18 @@ async function recoverApprovalTimeline(
   // Recovery can prove individual links, but cannot enumerate all approvals.
 }
 
+/** Ticket-scoped metadata remains available to profiles without generic Document access.
+ * A missing/malformed inventory never proves that a ticket has no attachments. */
+export async function associatedTicketDocuments(client: GlpiClient, ticketId: string, signal: AbortSignal) {
+  const {body} = await client.get(`Ticket/${ticketId}`, {with_documents: "true"}, signal);
+  if (String(body?.id) !== ticketId || !Array.isArray(body?._documents) ||
+      body._documents.some((doc: any) => !doc || !/^\d+$/.test(String(doc.id)) ||
+        typeof doc.filename !== "string" || typeof doc.mime !== "string" ||
+        (doc.is_deleted !== undefined && Number(doc.is_deleted) !== 0)))
+    throw new GlpiError("Inventário de anexos do chamado inválido ou indisponível.");
+  return new Map<string, any>(body._documents.map((doc: any) => [String(doc.id), doc]));
+}
+
 /** Enumerate attachments only through the ticket and its accessible timeline entries. */
 export async function readTicketTimeline(client: GlpiClient, ticketId: string, signal: AbortSignal, globalValidation?: unknown,
   onFailure?: (failure: GlpiFailure) => void) {
@@ -433,12 +445,27 @@ export async function readTicketTimeline(client: GlpiClient, ticketId: string, s
   let complete = true;
   const skipApprovals = String(globalValidation) === "1";
   let approvalsPartial = false;
+  let deniedDocumentLinks = false;
+  let entriesComplete = true;
+  let privateEntries = false;
+  let documentMetadata = new Map<string, any>();
+  const deniedFailures: GlpiFailure[] = [];
+  let deniedNonApprovalLinks = false;
+  let deniedApprovalLinks = false;
   const list = async (path: string, approval: boolean) => {
     try {
       return await client.list(path, path.endsWith("/Document_Item") ? {} : {expand_dropdowns: "true"}, Infinity, signal);
     } catch (error) {
-      onFailure?.(glpiFailure(ticketId, path, error, signal));
       if (signal.aborted) throw error;
+      if (path.endsWith("/Document_Item") && error instanceof GlpiError && error.status === 403) {
+        deniedDocumentLinks = true;
+        if (approval) deniedApprovalLinks = true;
+        else deniedNonApprovalLinks = true;
+        deniedFailures.push(glpiFailure(ticketId, path, error, signal));
+        return [];
+      }
+      onFailure?.(glpiFailure(ticketId, path, error, signal));
+      if (!path.endsWith("/Document_Item")) entriesComplete = false;
       if (approval) approvalsPartial = true;
       if (!(approval && error instanceof GlpiError && error.status === 403)) complete = false;
       return [];
@@ -458,10 +485,16 @@ export async function readTicketTimeline(client: GlpiClient, ticketId: string, s
     const approval = type === "TicketValidation";
     if (approval && skipApprovals) continue;
     for (const entry of await list(`Ticket/${ticketId}/${type}`, approval)) {
-      const id = String(entry.id);
-      if (!/^\d+$/.test(id)) continue;
+      const id = String(entry?.id);
+      if (!/^\d+$/.test(id) || (entry.is_private !== undefined && ![0,1].includes(Number(entry.is_private)))) {
+        entriesComplete = false;
+        if (approval) approvalsPartial = true;
+        else complete = false;
+        continue;
+      }
       const content = String(entry.content || "");
       const messageId = type === "ITILFollowup" ? id : type + ":" + id;
+      if (Number(entry.is_private) === 1) privateEntries = true;
       if (Number(entry.is_private) !== 1) await collect(`${type}/${id}/Document_Item`, messageId, approval);
       const author = typeof entry.users_id === "string" ? entry.users_id.trim() : "";
       if (author && !/^\d+$/.test(author)) messageAuthors[messageId] = author;
@@ -473,12 +506,34 @@ export async function readTicketTimeline(client: GlpiClient, ticketId: string, s
       });
     }
   }
+  if (deniedDocumentLinks) {
+    try {
+      const associated = await associatedTicketDocuments(client, ticketId, signal);
+      // This account may see private attachments. Kedu deliberately excludes them.
+      // Without per-message links, admit unassigned files only when every timeline entry
+      // was enumerated and none is private. Do not invent origins from dates or names.
+      if (entriesComplete && !privateEntries) {
+        for (const id of documentIds) if (!associated.has(id)) complete = false;
+        for (const id of associated.keys()) documentIds.add(id);
+      } else {
+        if (deniedNonApprovalLinks) complete = false;
+        if (deniedApprovalLinks) approvalsPartial = true;
+      }
+      documentMetadata = new Map([...associated].filter(([id]) => documentIds.has(id)));
+    } catch (error) {
+      onFailure?.(glpiFailure(ticketId, `Ticket/${ticketId}`, error, signal));
+      if (signal.aborted) throw error;
+      if (deniedNonApprovalLinks) complete = false;
+      if (deniedApprovalLinks) approvalsPartial = true;
+    }
+  }
   if (approvalsPartial && complete) {
     await recoverApprovalTimeline(client, ticketId, signal, documentIds, documentLinks, messageAuthors, followups);
   }
+  if (!complete || approvalsPartial) deniedFailures.forEach(failure => onFailure?.(failure));
   followups.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
   const approvalCoverage: NonNullable<RawTicket["approvalCoverage"]> = skipApprovals ? "not_required" : approvalsPartial ? "partial" : "complete";
-  return {documentIds, documentLinks, messageAuthors, followups, complete, approvalCoverage};
+  return {documentIds, documentLinks, documentMetadata, messageAuthors, followups, complete, approvalCoverage};
 }
 
 export class RealGlpiSource implements TicketSource {
@@ -699,9 +754,19 @@ export class RealGlpiSource implements TicketSource {
     const timeline = await readTicketTimeline(client, id, signal, t.global_validation, failure => this.recordFailure(failure));
     const documents: RawTicket["documents"] = [];
     let documentsAvailable = timeline.complete;
+    let associated: Map<string, any> | undefined;
     for (const documentId of timeline.documentIds) {
       try {
-        const {body: doc} = await client.get(`Document/${documentId}`, {}, signal);
+        let doc = timeline.documentMetadata.get(documentId);
+        if (!doc) {
+          try { doc = (await client.get(`Document/${documentId}`, {}, signal)).body; }
+          catch (error) {
+            if (!(error instanceof GlpiError) || error.status !== 403) throw error;
+            associated ??= await associatedTicketDocuments(client, id, signal);
+            doc = associated.get(documentId);
+            if (!doc) throw new GlpiError("Anexo não encontrado no inventário atual do chamado.");
+          }
+        }
         documents.push({
           id: documentId,
           name: String(doc?.filename || doc?.name || "documento"),

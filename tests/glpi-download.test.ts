@@ -16,6 +16,7 @@ process.env.GLPI_RETRIES = "0";
 const bytes = Buffer.from("PK\x03\x04arquivo fictício de teste");
 const calls: { path: string; method: string; media: boolean }[] = [];
 let permitted = true, linked = true, fileDenied = false, followupVisible = false;
+let genericDenied = false, scopedPresent = true, privateEntry = false;
 const glpi = createServer((req, res) => {
   const url = new URL(req.url!, "http://test");
   const path = url.pathname.replace("/apirest.php/", "");
@@ -30,11 +31,13 @@ const glpi = createServer((req, res) => {
   assert.equal(req.headers["app-token"], "fake-app");
   if (path === "killSession") return json(true);
   if (path === "Ticket/1001/Group_Ticket") return json([{ groups_id: permitted ? 149 : 999, type: 2 }]);
-  if (path === "Ticket/1001/Document_Item") return json(linked ? [{ documents_id: 51 }] : []);
-  if (path === "Ticket/1001/ITILFollowup") return json(followupVisible ? [{ id: 9 }] : []);
+  if (path === "Ticket/1001") return json({id:1001,_documents:scopedPresent?[{id:51,filename:'arquivo.docx',mime:'application/octet-stream'}]:[]});
+  if (path === "Ticket/1001/Document_Item") return genericDenied?json(['ERROR_RIGHT_MISSING'],403):json(linked ? [{ documents_id: 51 }] : []);
+  if (path === "Ticket/1001/ITILFollowup") return json(privateEntry?[{id:9,is_private:1,content:'Privado'}]:followupVisible ? [{ id: 9 }] : []);
+  if (/^Ticket\/1001\/(TicketTask|ITILSolution|TicketValidation)$/.test(path)) return json([]);
   if (path === "ITILFollowup/9/Document_Item") return json([{ documents_id: 51 }]);
   if (path === "Document/51") {
-    if (!media) return json({ filename: "arquivo.docx" });
+    if (!media) return genericDenied?json(['ERROR_RIGHT_MISSING'],403):json({ filename: "arquivo.docx" });
     if (fileDenied) return json(["ERROR_RIGHT_MISSING", "sem direito"], 403);
     assert.equal(req.headers.accept, "application/octet-stream");
     res.writeHead(200, { "Content-Type": "application/octet-stream" });
@@ -133,4 +136,19 @@ test("Limite de bytes impede arquivos excessivos mesmo sem Content-Length", asyn
   await client.open();
   await assert.rejects(client.downloadDocument("51", AbortSignal.timeout(1000), 4), /excede o limite/);
   assert.ok(canceled);
+});
+
+test('download usa inventário autorizado e continua recusando vínculo removido, privado ou grupo revogado',async()=>{
+ const {downloadGlpiAttachment}=await import('../server/glpi-download.js');
+ genericDenied=true;
+ try {
+  assert.deepEqual((await downloadGlpiAttachment('1001','51',AbortSignal.timeout(5000))).bytes,bytes);
+  for(const scenario of ['removed','private','group']){
+   scopedPresent=scenario!=='removed';privateEntry=scenario==='private';permitted=scenario!=='group';
+   const start=calls.length;
+   await assert.rejects(downloadGlpiAttachment('1001','51',AbortSignal.timeout(5000)),{status:scenario==='removed'?404:403});
+   assert.ok(!calls.slice(start).some(c=>c.media),'não transfere arquivo sem vínculo público atual');
+   assert.equal(calls.at(-1)?.path,'killSession');
+  }
+ }finally{genericDenied=false;scopedPresent=true;privateEntry=false;permitted=true;}
 });
