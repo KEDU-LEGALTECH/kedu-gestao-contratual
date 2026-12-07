@@ -23,6 +23,21 @@ O histórico distingue chamados ainda não consultados, chamados com falha e con
 
 ## Leitura de documentos: digitais na Vercel, OCR só com PaddleOCR
 
+### Anexos do GLPI com acesso restrito ao módulo Documentos
+
+Um perfil pode consultar chamados e baixar seus arquivos, mas receber `403 ERROR_RIGHT_MISSING`
+nas rotas genéricas `Document_Item` e `Document/{id}`. Nessa situação, a integração consulta
+`Ticket/{id}?with_documents=true`, que fornece o inventário e os metadados no contexto do
+chamado. O download continua usando `Document/{id}?alt=media`, após revalidar o grupo e o
+vínculo atual. Não é necessário cadastrar outro token nem conceder acesso de edição.
+
+A lista alternativa não identifica necessariamente a mensagem de origem. Esses arquivos
+aparecem em **Anexos sem mensagem identificada**; não são atribuídos a uma aprovação por
+horário ou nome. Arquivos sem vínculo público individual só são incorporados quando todas
+as origens da conversa puderam ser enumeradas e não há registros privados. Caso contrário,
+a cobertura continua parcial, preservando as cópias anteriores como tal. Uma resposta sem
+`_documents`, malformada ou de outro chamado nunca é considerada um inventário vazio válido.
+
 As funções da Vercel não têm Python, então não têm PaddleOCR nem Docling. Só com Tesseract o comparativo perdeu campos em imagens (JPEG 69% iguais e 10 campos perdidos, contra 97% com PaddleOCR), por isso a Vercel **não faz OCR**:
 
 - **Lidos na Vercel, com o mesmo resultado do leitor completo:** PDF com texto em todas as páginas, Word, ODT, XLSX e PPTX sem imagens a ler (logotipos e ícones pequenos são ignorados, como no leitor completo). No histórico, cerca de 47% dos anexos.
@@ -99,7 +114,7 @@ O workflow `.github/workflows/paddleocr-check.yml` roda sozinho de hora em hora,
 
 O processamento de anexos reais em runners do GitHub depende de autorização LGPD da empresa. Após essa autorização, configure o ambiente protegido `kedu-ocr`, com revisão obrigatória, e restrinja suas branches. Defina `KEDU_PG_SCHEMA`, `SUPABASE_URL` e `SUPABASE_STORAGE_BUCKET` como variáveis desse ambiente e `SUPABASE_DATABASE_URL`, `SUPABASE_CA_CERT` e `SUPABASE_SECRET_KEY` como segredos. Só então defina a variável do repositório `KEDU_OCR_WORKER_ENABLED=true` e selecione `run_worker` na execução manual.
 
-O worker usa `npm run worker` e `KEDU_ROLE=worker` para arquivos da versão atual já armazenados e marcados como aguardando OCR. Faz um ciclo com orçamento de 10 minutos, com Gemini desativado e sem agendar o GLPI. A fila compartilhada preserva os resultados anteriores e recupera jobs interrompidos pelo limite de tempo após 20 minutos. O workflow precisa estar na branch padrão do GitHub para aceitar o disparo manual.
+O worker usa `npm run worker` e `KEDU_ROLE=worker` para arquivos da versão atual já armazenados e marcados como aguardando OCR, incluindo leituras parciais antigas (`incomplete: true`) que ficaram sem `awaitingOcr`. A pré-verificação usa o mesmo critério e exclui chamados solucionados/fechados e demandas concluídas, canceladas ou em assinatura. Texto, campos e páginas já obtidos são preservados quando a API apenas adia o OCR. Faz um ciclo com orçamento de 10 minutos, com Gemini desativado e sem agendar o GLPI. A fila compartilhada preserva os resultados anteriores e recupera jobs interrompidos pelo limite de tempo após 20 minutos. O workflow precisa estar na branch padrão do GitHub para aceitar o disparo manual.
 
 
 ## Conferência e verificação da entrega

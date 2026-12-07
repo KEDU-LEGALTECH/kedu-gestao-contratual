@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {needsReadingRecovery,preservePreviousReading} from '../server/reading-recovery-policy.js';
+import {needsReadingRecovery,preservePreviousReading,needsDeferredOcr,preservedOcrReading} from '../server/reading-recovery-policy.js';
 import {automaticReadingCheck} from '../server/reading-policy.js';
 import {captureFieldOrigins,identityEvidence} from '../server/identity-evidence.js';
 
@@ -27,6 +27,19 @@ test('only valid and labelled identities can be confirmed by matching GLPI',()=>
  assert.equal(automaticReadingCheck({...reading,text:'Número impresso: 11.444.777/0001-61'},'document',fields),false);
  assert.equal(automaticReadingCheck({...reading,incomplete:true},'document',fields),false);
  for(const [key,value] of Object.entries({razaoSocial:'Escola Teste',cidade:'Itaguaí',cep:'23815-550',conta:'681467862'}))assert.equal(automaticReadingCheck({...reading,text:key+': '+value,fields:{[key]:[value]},verifiedFields:[key]},'document',{[key]:[value]}),false);
+});
+
+test('leitura parcial antiga chega ao OCR sem perder texto, campos ou cobertura já obtida',()=>{
+ const partial=JSON.stringify({text:'Texto útil da página 2',fields:{cidade:['Cidade teste']},incomplete:true,
+  pages:2,completedPages:[2],pendingPages:[1],fieldOrigins:{cidade:[{page:2}]},method:'PDF com OCR'});
+ assert.equal(needsDeferredOcr(partial),true,'não exige a etiqueta que faltava nas leituras antigas');
+ const merged=preservedOcrReading(partial,{awaitingOcr:true});
+ assert.deepEqual(JSON.parse(merged),{...JSON.parse(partial),awaitingOcr:true});
+ assert.equal(preservedOcrReading(merged,{awaitingOcr:true}),merged,'não invalida a extração novamente');
+ const complete=JSON.stringify({...JSON.parse(partial),incomplete:false,completedPages:[1,2],pendingPages:[]});
+ assert.equal(needsDeferredOcr(complete),false);
+ assert.equal(preservedOcrReading(complete,{awaitingOcr:true}),complete,'leitura completa não é rebaixada');
+ assert.equal(needsDeferredOcr('{inválido'),false);
 });
 test('CPF of witness is not accepted as representative; explicit proxy and page evidence are accepted',()=>{
  const value='529.982.247-25';

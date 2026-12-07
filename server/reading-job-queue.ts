@@ -46,8 +46,8 @@ export class ReadingJobQueue {
  claim(deferredOcrOnly=false):Promise<Job|undefined> {
   const at=this.time();
   const awaitingOcr=this.sql.dialect==='postgres'
-   ? "f.extracted::jsonb->'awaitingOcr'='true'::jsonb"
-   : "json_extract(f.extracted,'$.awaitingOcr')=1";
+   ? "(f.extracted::jsonb->'awaitingOcr'='true'::jsonb OR f.extracted::jsonb->'incomplete'='true'::jsonb)"
+   : "(json_extract(f.extracted,'$.awaitingOcr')=1 OR json_extract(f.extracted,'$.incomplete')=1)";
   const scope=deferredOcrOnly
    ? `AND EXISTS(SELECT 1 FROM processing_files f WHERE f.demand_id=j.demand_id AND f.ticket_hash=j.ticket_hash AND ${awaitingOcr})`
    : '';

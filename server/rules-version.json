@@ -10,7 +10,7 @@
     "server/comparison-sources.ts": "3fb5f9bd96b955433719033c4f016a42f94cc67225588f85a3933560b6bfb443",
     "server/contextual-layout-fields.ts": "cf59e0b8f953d87cb3539211d7319c05c6227f8cc7a1f00faab6a60ef812deff",
     "server/contract-parties.ts": "36b2820fbcb4b96cdfbd26ccd8f145782cbd5274c874c3d377484f7019c6ddb2",
-    "server/contract-processing.ts": "a696cd6b7750789f89d4b2e084c70bec90520b62d35a75123a28f755c95b364e",
+    "server/contract-processing.ts": "5ddd4a59c8fc3136c078292613eac8f4b5559b9dc40601e37cfb554f6b0aec56",
     "server/contract-reading-scope.ts": "97a8598006ea443c9777b500cba717d159c838e434dd5d654a42898235c481f1",
     "server/document-evidence.ts": "b2016d1c133848b0cfd18742f57b7ed29961520c3b2c9f2cf03dad1085ab0cb8",
     "server/explicit-contract-total.ts": "ab428f3ba937f0184ddd2ee9fcad2ffaa8111260bc92ebab510e3c5ca08874f8",

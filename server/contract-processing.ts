@@ -29,7 +29,7 @@ import {demandArea} from '../shared/demand-report.js';
 import {missingFieldEvidence} from './document-evidence.js';
 import {validateReadings} from './reading-validation.js';
 import {ReadingJobQueue} from './reading-job-queue.js';
-import {preservePreviousReading} from './reading-recovery-policy.js';
+import {preservePreviousReading,needsDeferredOcr,preservedOcrReading} from './reading-recovery-policy.js';
 import {identityEvidence} from './identity-evidence.js';
 import {withDocumentAddress,hasDigitalField,qualifiedNameNeedsReview,digitalFieldOrigin,headerTradeName,legalFormReferenceNeedsReview,referenceTradeNameNeedsReview} from './comparison-evidence.js';
 import {recoverTextFields,labelledLocationExcerpt} from './text-recovery.js';
@@ -578,7 +578,14 @@ export async function processContract(did:string,userId:string|null=null,downloa
    catch(error){file??={name:doc.name,mime:doc.mime||"application/octet-stream",bytes:Buffer.alloc(0)};extracted={version:readerVersion,text:"",fields:{},problem:file.bytes.length?"O original está disponível, mas a leitura falhou. Atualize a leitura ou encaminhe a conferência interna do arquivo recebido.":"Não foi possível baixar o anexo após as tentativas de recuperação. Confira a disponibilidade no GLPI.",failureDetail:failureDetail(error),method:'inconclusiva',needsReview:false};}
    if((await sql.one("SELECT hash FROM glpi_tickets WHERE external_id=?", demand.glpi_id))?.hash!==ticket.hash)return;
    // A crashed or unavailable reader never replaces a reading that already worked; it is retried later.
-   if(preservePreviousReading(cached?.extracted,extracted)){activeFiles.delete(did);continue;}
+   if(preservePreviousReading(cached?.extracted,extracted)){
+    const preserved=preservedOcrReading(cached!.extracted,extracted);
+    if(preserved!==cached!.extracted){
+     await sql.run('UPDATE processing_files SET extracted=? WHERE id=? AND extracted=?', preserved,cached!.id,cached!.extracted);
+     await sql.run('UPDATE contract_processing SET revision=revision+1 WHERE demand_id=?', did);await invalidate(did);
+    }
+    activeFiles.delete(did);continue;
+   }
    if(deferredOcrWorker&&(extracted.transient||extracted.incomplete))
     extracted.awaitingOcr=true;
    if(cached?.byteLength)await sql.run("UPDATE processing_files SET extracted=?,problem=? WHERE id=?", JSON.stringify(extracted), extracted.problem, cached.id);
@@ -659,7 +666,7 @@ function awaitsOcr(file:{extracted:string}|undefined){
  return !readerAvailable()&&markedForOcr(file);
 }
 function markedForOcr(file:{extracted:string}|undefined){
- try{return !!file&&JSON.parse(file.extracted).awaitingOcr===true;}catch{return false;}
+ return !!file&&needsDeferredOcr(file.extracted);
 }
 function cachedForOcr(file:{extracted:string;byteLength?:number}|undefined){
  return !!file?.byteLength&&markedForOcr(file);

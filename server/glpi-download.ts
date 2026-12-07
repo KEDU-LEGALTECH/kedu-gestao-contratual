@@ -1,5 +1,5 @@
 import { one, sql } from "./db.js";
-import { GlpiClient, glpiConfig, configProblems, readTicketTimeline, type GlpiConfig } from "./glpi.js";
+import { GlpiClient, GlpiError, glpiConfig, configProblems, readTicketTimeline, associatedTicketDocuments, type GlpiConfig } from "./glpi.js";
 
 /** No remote URL supplied by the browser is accepted. Rechecks live group and document links. */
 export async function downloadGlpiAttachment(ticketId: string, documentId: string, signal: AbortSignal, config: GlpiConfig = glpiConfig(), fetchImpl: typeof fetch = fetch) {
@@ -26,9 +26,18 @@ export async function downloadGlpiAttachment(ticketId: string, documentId: strin
     if (!actors.some(a => allowedIds.has(Number(a.groups_id)) && config.actorTypes.includes(Number(a.type))))
       throw Object.assign(Error("O chamado não está mais atribuído aos grupos autorizados."), { status: 403 });
     phase = "verificação do vínculo do anexo";
-    const links = await client.list(`Ticket/${ticketId}/Document_Item`, {}, Infinity, signal);
     const hasDocument = (items: any[]) => items.some(l => String(l.documents_id) === documentId);
-    let linked = hasDocument(links);
+    let linked = false;
+    let scoped: Awaited<ReturnType<typeof readTicketTimeline>> | undefined;
+    try { linked = hasDocument(await client.list(`Ticket/${ticketId}/Document_Item`, {}, Infinity, signal)); }
+    catch (error) {
+      if (!(error instanceof GlpiError) || error.status !== 403) throw error;
+      scoped = await readTicketTimeline(client, ticketId, signal);
+      linked = scoped.documentIds.has(documentId);
+      if (!linked) throw Object.assign(Error(scoped.complete
+        ? "O anexo não está mais vinculado ao chamado. Atualize a sincronização."
+        : "Não foi possível comprovar o vínculo público do anexo no GLPI."), {status: scoped.complete ? 404 : 403});
+    }
     const origins = Object.entries(payload.documentLinks ?? {}).filter(([, ids]) => Array.isArray(ids) && ids.includes(documentId));
     let approval403 = false;
     for (const [origin] of origins) {
@@ -53,7 +62,15 @@ export async function downloadGlpiAttachment(ticketId: string, documentId: strin
     if (!linked)
       throw Object.assign(Error("O anexo não está mais vinculado ao chamado. Atualize a sincronização."), { status: 404 });
     phase = "consulta dos metadados";
-    const { body: metadata } = await client.get(`Document/${documentId}`, {}, signal);
+    let metadata = scoped?.documentMetadata.get(documentId);
+    if (!metadata) {
+      try { metadata = (await client.get(`Document/${documentId}`, {}, signal)).body; }
+      catch (error) {
+        if (!(error instanceof GlpiError) || error.status !== 403) throw error;
+        metadata = (await associatedTicketDocuments(client, ticketId, signal)).get(documentId);
+        if (!metadata) throw Object.assign(Error("Anexo ausente do inventário atual do chamado."), {status:404});
+      }
+    }
     phase = "transferência do arquivo";
     const bytes = await client.downloadDocument(documentId, signal);
     const name = String(metadata?.filename || attachment.name || "anexo").replace(/[\r\n\\/]/g, "_").slice(0, 180);

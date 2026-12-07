@@ -18,3 +18,14 @@ export function preservePreviousReading(previous:string|undefined,next:{transien
  if(!previous||!(next.transient||next.awaitingOcr))return false;
  try{const r=JSON.parse(previous);return !r.problem&&!!(r.text?.trim()||Object.keys(r.fields||{}).length);}catch{return false;}
 }
+/** A partial saved before the OCR marker existed must also reach the deferred worker. */
+export function needsDeferredOcr(extracted:string) {
+ try {const r=JSON.parse(extracted);return r.awaitingOcr===true||r.incomplete===true;}catch{return false;}
+}
+/** Keep every previous observation while carrying the pending OCR work forward.
+ * A complete reading is never downgraded just because this host lacks an engine. */
+export function preservedOcrReading(previous:string,next:{awaitingOcr?:boolean}) {
+ const r=JSON.parse(previous);
+ return next.awaitingOcr===true&&r.incomplete===true&&!r.awaitingOcr
+  ?JSON.stringify({...r,awaitingOcr:true}):previous;
+}
