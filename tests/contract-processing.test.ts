@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {mkdtempSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {readingImage} from "./reading-fixtures.js";
+import {readingImage,readingPdf} from "./reading-fixtures.js";
 import express from "express";
 import PizZip from "pizzip";
 process.env.DATABASE_PATH=join(mkdtempSync(join(tmpdir(),"kedu-process-")),"test.sqlite");
@@ -37,6 +37,21 @@ async function fixture(id:string,extension="docx") {
  return raw;
 }
 const mock=(values:Record<string,string>=data,name="Contrato.docx")=>async()=>({bytes:doc(values),name,mime:"application/vnd.openxmlformats-officedocument.wordprocessingml.document"});
+
+test('identificação genérica preservada é relida integralmente e encontra contrato na segunda página',async()=>{
+ const raw=await fixture('generic-cover','pdf');raw.documents[0].name='anexo.pdf';
+ await sql.run('UPDATE glpi_tickets SET payload=? WHERE external_id=?',JSON.stringify(raw),'generic-cover');
+ const bytes=readingPdf(false,2,true);
+ await sql.run('INSERT INTO processing_files(id,demand_id,document_id,ticket_hash,name,mime,bytes,extracted,problem,created) VALUES(?,?,?,?,?,?,?,?,?,?)',
+  'generic-cover-file','generic-cover','7','hash-generic-cover','anexo.pdf','application/pdf',bytes,
+  JSON.stringify({version:4,text:'Documento recebido para avaliacao interna. A identificacao do conteudo depende das paginas seguintes.',fields:{},triageOnly:true,method:'Identificação inicial'}),'',now());
+ await processContract('generic-cover','u',async()=>{throw Error('Não deve baixar novamente o original em cache');});
+ const file=await sql.one('SELECT * FROM processing_files WHERE id=?','generic-cover-file'),reading=JSON.parse(file.extracted);
+ assert.notEqual(reading.triageOnly,true);assert.notEqual(reading.incomplete,true);
+ assert.equal(reading.pages,2);assert.deepEqual(reading.fields.cnpj,['11.444.777/0001-61']);
+ assert.deepEqual(await fileBytes(file),bytes);
+ assert.equal(contractReadingScope(file.name,{...file,byteLength:bytes.length}).kind,'contract');
+});
 test('falha transitória de download é recuperada e arquivo inválido continua disponível como original',async()=>{
  await fixture('retry');let attempts=0;
  await processContract('retry','u',async()=>{attempts++;if(attempts===1)throw Error('temporário');return mock()();});

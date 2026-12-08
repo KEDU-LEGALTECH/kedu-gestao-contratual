@@ -23,6 +23,13 @@ O histórico distingue chamados ainda não consultados, chamados com falha e con
 
 ## Leitura de documentos: digitais na Vercel, OCR só com PaddleOCR
 
+Uma identificação inicial (`triageOnly`) com texto de capa, sem identificação explícita
+de documento de apoio, continua na fila para leitura integral. Texto legível na primeira
+página não comprova ausência de contrato nas demais. O original em cache é reaproveitado;
+a leitura completa decide se o anexo é instrumento contratual ou documento de apoio.
+Documentos de apoio reconhecidos e arquivos já lidos por completo não são repetidos por
+essa regra. A etiqueta de conferência foi atualizada para recalcular as demandas abertas.
+
 ### Anexos do GLPI com acesso restrito ao módulo Documentos
 
 Um perfil pode consultar chamados e baixar seus arquivos, mas receber `403 ERROR_RIGHT_MISSING`
