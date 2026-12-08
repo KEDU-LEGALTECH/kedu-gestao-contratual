@@ -45,6 +45,9 @@ test('identificação genérica preservada é relida integralmente e encontra co
  await sql.run('INSERT INTO processing_files(id,demand_id,document_id,ticket_hash,name,mime,bytes,extracted,problem,created) VALUES(?,?,?,?,?,?,?,?,?,?)',
   'generic-cover-file','generic-cover','7','hash-generic-cover','anexo.pdf','application/pdf',bytes,
   JSON.stringify({version:4,text:'Documento recebido para avaliacao interna. A identificacao do conteudo depende das paginas seguintes.',fields:{},triageOnly:true,method:'Identificação inicial'}),'',now());
+ await ensureProcessing('generic-cover');
+ const pending=await buildProcessingPlan('generic-cover');
+ assert.match(pending!.issues.find(i=>i.field==='contractMissing')!.message,/Anexo\(s\) ainda não identificado\(s\): anexo\.pdf/);
  await processContract('generic-cover','u',async()=>{throw Error('Não deve baixar novamente o original em cache');});
  const file=await sql.one('SELECT * FROM processing_files WHERE id=?','generic-cover-file'),reading=JSON.parse(file.extracted);
  assert.notEqual(reading.triageOnly,true);assert.notEqual(reading.incomplete,true);

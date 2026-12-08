@@ -208,7 +208,7 @@ export async function buildProcessingPlan(did:string) {
  const pendingContracts=unavailable.filter((doc:any)=>contractReadingScope(doc.name||'',cachedByDocument.get(String(doc.id))).kind==='contract');
  const unidentified=currentDocuments.filter((doc:any)=>{
   const scope=contractReadingScope(doc.name||'',cachedByDocument.get(String(doc.id)));
-  return scope.kind==='unknown'&&!scope.needsWork;
+  return scope.kind==='unknown';
  });
  const incompleteCoverage=raw.timelineCoverage==='partial'||raw.approvalCoverage==='partial'||raw.documentsAvailable===false;
  const demandType=analysis.suggestion.type||(d.type!=="A classificar"?d.type:"");
