@@ -21,3 +21,11 @@ test("identificação inconclusiva pede a leitura completa; foto lida por inteir
   assert.deepEqual(contractReadingScope("photo_2026-11-18.jpg", full), { kind: "support", needsWork: false });
   assert.deepEqual(contractReadingScope("WhatsApp Ptt 2026-10-14 at 10.09.33.ogg", cached({ triageOnly: true, text: "" })), { kind: "support", needsWork: false });
 });
+
+test('texto de capa genérica não comprova leitura completa de PDF, Word ou captura de tela',()=>{
+ const text='Documento recebido para avaliação interna. A identificação do conteúdo depende das páginas seguintes.';
+ for(const name of ['anexo.pdf','arquivo.docx','documento.odt','screenshot.png']){
+  assert.deepEqual(contractReadingScope(name,cached({triageOnly:true,text,method:'Identificação inicial'})),{kind:'unknown',needsWork:true});
+  assert.deepEqual(contractReadingScope(name,cached({text,method:'Leitura completa'})),{kind:'support',needsWork:false});
+ }
+});

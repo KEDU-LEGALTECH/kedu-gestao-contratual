@@ -1,5 +1,5 @@
 {
-  "tag": "v55-original-reading-guidance",
+  "tag": "v56-complete-generic-identification",
   "files": {
     "server/assisted-visual-evidence.ts": "452fd0e18568c5b2aa08a5b7c3c2aa1ea89353c0ebf2052d5b327308c64372ef",
     "server/attachment-analysis.ts": "fb74dee336224ec2b5729f831701843a2b9a7f4ea1367f848763b8aac3fe19cf",
@@ -10,8 +10,8 @@
     "server/comparison-sources.ts": "3fb5f9bd96b955433719033c4f016a42f94cc67225588f85a3933560b6bfb443",
     "server/contextual-layout-fields.ts": "cf59e0b8f953d87cb3539211d7319c05c6227f8cc7a1f00faab6a60ef812deff",
     "server/contract-parties.ts": "36b2820fbcb4b96cdfbd26ccd8f145782cbd5274c874c3d377484f7019c6ddb2",
-    "server/contract-processing.ts": "5ddd4a59c8fc3136c078292613eac8f4b5559b9dc40601e37cfb554f6b0aec56",
-    "server/contract-reading-scope.ts": "97a8598006ea443c9777b500cba717d159c838e434dd5d654a42898235c481f1",
+    "server/contract-processing.ts": "5fff3811a90570c2511598c7e1babc6d80984fd6613f6823b76ea3c2b8a2e311",
+    "server/contract-reading-scope.ts": "8dbed5b924e0844593d029440915eff20ba5bae59622e8ee05f6a28dba880912",
     "server/document-evidence.ts": "b2016d1c133848b0cfd18742f57b7ed29961520c3b2c9f2cf03dad1085ab0cb8",
     "server/explicit-contract-total.ts": "ab428f3ba937f0184ddd2ee9fcad2ffaa8111260bc92ebab510e3c5ca08874f8",
     "server/field-plausibility.ts": "aef7708c38ae99b281dcf5d9c7725617cb9d063d185b4bc5769bf3b28d689d94",

@@ -48,9 +48,9 @@ export function contractReadingScope(name:string,file?:Cached){
  if(reading.contractIdentified===true)return {kind:'contract' as const,needsWork:needsReadingRecovery(file)};
  if(isContractInstrument(name)&&(!text.trim()||reading.incomplete||reading.triageOnly))
   return {kind:'contract' as const,needsWork:reading.triageOnly===true||needsReadingRecovery(file)};
- if(/\.(?:pdf|docx?|odt)$/i.test(name)&&text.trim().length>=40&&!file?.problem&&!reading.problem&&!reading.incomplete&&!reading.transient)
+ if(!reading.triageOnly&&/\.(?:pdf|docx?|odt)$/i.test(name)&&text.trim().length>=40&&!file?.problem&&!reading.problem&&!reading.incomplete&&!reading.transient)
   return {kind:'support' as const,needsWork:false};
- if(screenshotName.test(name.trim())&&text.trim().length>=20&&!file?.problem&&!reading.problem&&!reading.incomplete&&!reading.transient)
+ if(!reading.triageOnly&&screenshotName.test(name.trim())&&text.trim().length>=20&&!file?.problem&&!reading.problem&&!reading.incomplete&&!reading.transient)
   return {kind:'support' as const,needsWork:false};
  // A photo or scan read in full and with confidence that is not a contract is a supporting document;
  // a doubtful reading may be a poorly photographed contract page and stays for a person to check.

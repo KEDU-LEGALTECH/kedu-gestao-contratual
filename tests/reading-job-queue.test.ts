@@ -4,6 +4,27 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {ReadingJobQueue} from '../server/reading-job-queue.js';
 
+test('API não encerra nem consome tarefa entregue ao OCR, inclusive após retry e interrupção',async()=>{
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
+ db.exec('CREATE TABLE processing_files(demand_id TEXT,ticket_hash TEXT,extracted TEXT)');
+ db.prepare('INSERT INTO processing_files VALUES(?,?,?)').run('ocr','hash',JSON.stringify({awaitingOcr:true}));
+ let time=1000;const api=new ReadingJobQueue(db,()=>time,60000),worker=new ReadingJobQueue(db,()=>time,60000);
+ try{
+  await worker.enqueue('ocr','hash',false,true,true);
+  await api.settleIdle('ocr','hash');assert.equal(await api.claim(false,true),undefined);
+  let job=(await worker.claim(true))!;assert.equal(job.demand_id,'ocr');
+  await worker.finish(job,'retry','Orçamento da rodada esgotado',undefined,true);time+=10*60000;
+  await api.settleIdle('ocr','hash');assert.equal(await api.claim(false,true),undefined);
+  job=(await worker.claim(true))!;time+=60001;await api.recoverStale();
+  assert.equal(await api.claim(false,true),undefined,'retomada preserva destino OCR');
+  const resumed=(await worker.claim(true))!;assert.equal(resumed.demand_id,'ocr');
+  await worker.finish(resumed,'done');
+  // New digital work explicitly queued by the scanner is allowed back on the API.
+  await api.enqueue('ocr','hash',false,true,false);
+  assert.equal((await api.claim(false,true))?.demand_id,'ocr');
+ }finally{db.close();}
+});
+
 test('worker OCR assume leitura parcial antiga da versão atual sem consumir arquivos digitais completos',async()=>{
  const db=new DatabaseSync(':memory:');
  db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
