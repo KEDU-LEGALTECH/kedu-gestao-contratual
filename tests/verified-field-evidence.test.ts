@@ -75,3 +75,13 @@ test('notApplicableReason marca nomeFantasia ausente em contrato sem cláusula d
  assert.equal(notApplicableReason('Alteração de dados bancários','agencia',[nonBankAddendum as any]),'');
 });
 
+
+ test('releitura verifica só o campo com consenso e página, preservando as demais pendências',()=>{
+ const page={page:3,fields:['conta'],text:'Dados bancários\nConta: 68146786-2\n\nLEITURA ADICIONAL — PADDLEOCR / OPENCV\nDados bancários\nConta: 68146786-2',method:'OCR + PaddleOCR',confidence:70};
+ const r={text:'Contrato de prestação de serviços',method:'PDF com OCR',pages:5,fieldOrigins:{conta:[{page:3,value:'68146786-2',excerpt:'Dados bancários\nConta: 68146786-2'}]},targetedReadings:[page]};
+ assert.equal(verifiedFieldEvidence(r,'conta','68146786-2','contract'),true);
+ assert.equal(verifiedFieldEvidence(r,'agencia','0001','contract'),false);
+ assert.equal(verifiedFieldEvidence({...r,incomplete:true},'conta','68146786-2','contract'),false);
+ assert.equal(verifiedFieldEvidence({...r,targetedReadings:[{...page,page:2}]},'conta','68146786-2','contract'),false);
+ assert.equal(verifiedFieldEvidence({...r,targetedReadings:[{...page,text:page.text.replace(/68146786-2$/,'99999999-1')}]},'conta','68146786-2','contract'),false);
+ });

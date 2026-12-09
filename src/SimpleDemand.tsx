@@ -22,7 +22,7 @@ export function SimpleDemand({detail,data,can,api,action,busy,onBack,onAdvanced,
  const [manual,setManual]=useState(false);
  useEffect(()=>{setJob(detail.processing);},[detail.processing]);
  useEffect(()=>{
-  const pending=(job?.files||[]).some((f:any)=>!f.supersededBy&&f.readingScope!=='support'&&(f.awaitingOcr||f.incomplete||f.triageOnly));
+  const pending=(job?.files||[]).some((f:any)=>!f.supersededBy&&!f.automaticReadingFailed&&f.readingScope!=='support'&&(f.awaitingOcr||f.incomplete||f.targetedOcrPending||f.triageOnly));
   if((job?.status!=="Analisando"&&!pending) || !can("files") || !can("bank") || ['Concluído','Cancelado','Em assinatura'].includes(detail.stage))return;
   let active=true,inFlight=false;
   const timer=setInterval(()=>{

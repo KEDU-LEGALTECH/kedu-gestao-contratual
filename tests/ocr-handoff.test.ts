@@ -24,3 +24,14 @@ test('ciclos da API mantêm imagem aguardando OCR na fila sem consumir tentativa
   assert.equal((await sql.one("SELECT extracted FROM processing_files WHERE id='p'")).extracted,partial,'API não tenta OCR direcionado de arquivo parcial reservado ao worker');
  }
 });
+
+ test('API reserva releitura direcionada de contrato completo sem consumir a assinatura ou alterar os bytes',async()=>{
+ const raw={externalId:'43',title:'Análise contratual',content:'<p>CNPJ: 11.444.777/0001-61</p>',documents:[{id:'9',name:'Contrato.png'}],documentsAvailable:true,followups:[],groups:[],status:'2'};
+ await sql.run("INSERT INTO demands(id,glpi_id,type,stage,priority,owner,due,data,created) VALUES('target','43','Contrato de garantia','Recebido','Normal','u','','{}',?)",now());
+ await sql.run("INSERT INTO glpi_tickets VALUES('43','real',?,'2','hash-target',?,'{}','vinculado','target',?,?,NULL)",raw.title,JSON.stringify(raw),now(),now());
+ const extracted=JSON.stringify({text:'CONTRATO DE PRESTAÇÃO DE SERVIÇOS\nCONTRATANTE: ESCOLA EXEMPLO LTDA, CNPJ: ilegível\nCláusula 1: serviços de gestão.',fields:{razaoSocial:['ESCOLA EXEMPLO LTDA']},pages:1,needsReview:true,method:'OCR de imagem',confidence:60});
+ await sql.run('INSERT INTO processing_files(id,demand_id,document_id,ticket_hash,name,mime,bytes,extracted,problem,created) VALUES(?,?,?,?,?,?,?,?,?,?)','target-file','target','9','hash-target','Contrato.png','image/png',Buffer.from('synthetic'),extracted,'',now());
+ await runReadingCycle(10000);
+ const j=await sql.one("SELECT * FROM reading_jobs WHERE demand_id='target'");assert.equal(j.state,'queued');assert.equal(j.last_error,'ocr-worker:targeted-fields');assert.equal(j.attempts,0);
+ assert.equal((await sql.one("SELECT extracted FROM processing_files WHERE id='target-file'")).extracted,extracted);
+ });

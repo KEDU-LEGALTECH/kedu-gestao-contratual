@@ -25,7 +25,7 @@ export class ReadingJobQueue {
  /** An interrupted attempt resumes with its saved page cache instead of consuming a retry. */
  recoverStale() {
   const at=this.time();
-  return this.sql.run("UPDATE reading_jobs SET state='queued',attempts=max(0,attempts-1),owner=NULL,available_at=?,updated=?,last_error=CASE WHEN last_error='targeted-fields' THEN last_error WHEN last_error LIKE 'ocr-worker:%' THEN 'ocr-worker:Processamento interrompido; retomada pendente' ELSE 'Processamento interrompido; retomada pendente' END WHERE state='running' AND updated<=?",at,at,at-this.staleAfterMs);
+  return this.sql.run("UPDATE reading_jobs SET state='queued',attempts=max(0,attempts-1),owner=NULL,available_at=?,updated=?,last_error=CASE WHEN last_error IN('targeted-fields','ocr-worker:targeted-fields') THEN last_error WHEN last_error LIKE 'ocr-worker:%' THEN 'ocr-worker:Processamento interrompido; retomada pendente' ELSE 'Processamento interrompido; retomada pendente' END WHERE state='running' AND updated<=?",at,at,at-this.staleAfterMs);
  }
  private async serialized<T>(work:()=>Promise<T>){
   await this.ready;
@@ -35,12 +35,12 @@ export class ReadingJobQueue {
   });
  }
  /** reopenFailed: a file still needs recovery. A job marked done reopens now; an exhausted one once a day. */
- enqueue(demand:string,hash:string,reopenCompleted=false,reopenFailed=false,deferredOcr=false) {
+ enqueue(demand:string,hash:string,reopenCompleted=false,reopenFailed=false,deferredOcr=false,targetedOcr=false,replacement=false) {
   const at=this.time();
   return this.serialized(async()=>{
    await this.sql.run("UPDATE reading_jobs SET state='superseded',updated=? WHERE demand_id=? AND ticket_hash<>? AND state IN('queued','retry')",at,demand,hash);
    await this.sql.run("INSERT OR IGNORE INTO reading_jobs(demand_id,ticket_hash,state,available_at,updated) VALUES(?,?,'queued',?,?)",demand,hash,at,at);
-   if(reopenCompleted)await this.sql.run("UPDATE reading_jobs SET state='queued',attempts=0,available_at=?,updated=?,last_error='targeted-fields' WHERE demand_id=? AND ticket_hash=? AND state IN('done','exhausted')",at,at,demand,hash);
+   if(reopenCompleted)await this.sql.run("UPDATE reading_jobs SET state='queued',attempts=0,available_at=?,updated=?,last_error='targeted-fields' WHERE demand_id=? AND ticket_hash=? AND (state='done' OR (state='exhausted' AND (?=0 OR last_error NOT LIKE 'ocr-worker:%')))",at,at,demand,hash,targetedOcr&&!replacement?1:0);
    if(reopenFailed)await this.sql.run("UPDATE reading_jobs SET state='queued',attempts=0,available_at=?,updated=?,last_error='' WHERE demand_id=? AND ticket_hash=? AND (state='done' OR (state='exhausted' AND updated<=?))",at,at,demand,hash,at-24*3600000);
    // A hosted API cannot perform OCR. Keep the handoff across scans and retries;
    // real digital work may explicitly reclaim a mixed demand for the API.
@@ -48,19 +48,20 @@ export class ReadingJobQueue {
    // failures already owned by OCR retain the bounded retry/cooldown policy.
    if(deferredOcr)await this.sql.run("UPDATE reading_jobs SET state='queued',attempts=0,available_at=?,updated=? WHERE demand_id=? AND ticket_hash=? AND state='exhausted' AND last_error NOT LIKE 'ocr-worker:%'",at,at,demand,hash);
    if(deferredOcr)await this.sql.run("UPDATE reading_jobs SET last_error=? || last_error WHERE demand_id=? AND ticket_hash=? AND state IN('queued','retry') AND last_error NOT LIKE 'ocr-worker:%'",ocrOwner,demand,hash);
-   else await this.sql.run("UPDATE reading_jobs SET last_error=substr(last_error,12) WHERE demand_id=? AND ticket_hash=? AND state IN('queued','retry') AND last_error LIKE 'ocr-worker:%'",demand,hash);
+   if(deferredOcr&&targetedOcr)await this.sql.run("UPDATE reading_jobs SET last_error='ocr-worker:targeted-fields' WHERE demand_id=? AND ticket_hash=? AND state IN('queued','retry')",demand,hash);
+   if(!deferredOcr)await this.sql.run("UPDATE reading_jobs SET last_error=substr(last_error,12) WHERE demand_id=? AND ticket_hash=? AND state IN('queued','retry') AND last_error LIKE 'ocr-worker:%'",demand,hash);
   });
  }
- async settleIdle(demand:string,hash:string){
+ async settleIdle(demand:string,hash:string,targetedResolved=false){
   // Serialize with enqueue/claim so a new correction cannot lose its OCR reservation.
   return this.serialized(()=>this.sql.run(`UPDATE reading_jobs AS j SET state='done',owner=NULL,updated=?,last_error='' WHERE demand_id=? AND ticket_hash=? AND state IN('queued','retry')
-   AND (last_error NOT LIKE 'ocr-worker:%' OR NOT EXISTS(SELECT 1 FROM processing_files f WHERE f.demand_id=j.demand_id AND ${currentReadingFileSql()} AND ${awaitingOcrSql(this.sql.dialect)}))`,this.time(),demand,hash));
+   AND (last_error<>'ocr-worker:targeted-fields' OR ?=1) AND (last_error NOT LIKE 'ocr-worker:%' OR NOT EXISTS(SELECT 1 FROM processing_files f WHERE f.demand_id=j.demand_id AND ${currentReadingFileSql()} AND ${awaitingOcrSql(this.sql.dialect)}))`,this.time(),demand,hash,targetedResolved?1:0));
  }
  claim(deferredOcrOnly=false,apiOnly=false):Promise<Job|undefined> {
   const at=this.time();
   const awaitingOcr=awaitingOcrSql(this.sql.dialect);
   const scope=deferredOcrOnly
-   ? `AND EXISTS(SELECT 1 FROM processing_files f WHERE f.demand_id=j.demand_id AND ${currentReadingFileSql()} AND ${awaitingOcr})`
+   ? `AND (j.last_error='ocr-worker:targeted-fields' OR EXISTS(SELECT 1 FROM processing_files f WHERE f.demand_id=j.demand_id AND ${currentReadingFileSql()} AND ${awaitingOcr}))`
    : '';
   return this.serialized(()=>this.sql.one(`UPDATE reading_jobs SET state='running',owner=?,attempts=attempts+1,updated=?
    WHERE (demand_id,ticket_hash)=(SELECT j.demand_id,j.ticket_hash FROM reading_jobs j
@@ -71,7 +72,7 @@ export class ReadingJobQueue {
   * Such an attempt is retried later without counting towards exhaustion. */
  async finish(job:{demand_id:string;ticket_hash:string;attempts:number;progress?:number;last_error?:string},outcome:'done'|'retry'|'superseded',reason='',progress?:number,temporary=false) {
   await this.ready;
-  if(outcome==='retry'&&job.last_error==='targeted-fields')reason='targeted-fields';
+  if(outcome==='retry'&&['targeted-fields','ocr-worker:targeted-fields'].includes(job.last_error||''))reason='targeted-fields';
   if(job.last_error?.startsWith(ocrOwner))reason=ocrOwner+reason;
   const advanced=progress!==undefined&&progress>(job.progress||0),attempts=advanced?0:temporary&&outcome==='retry'?Math.max(0,job.attempts-1):job.attempts;
   const state=outcome==='retry'&&attempts>=3?'exhausted':outcome;

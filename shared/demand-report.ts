@@ -34,6 +34,10 @@ const fieldDetail = (r: any) => {
 /** A plain summary of where the demand is, why, what is pending and what to do next. */
 export function demandReport(job: any, intake?: any): DemandReport | undefined {
   if (!job) return undefined;
+  const automaticFiles=(job.files||[]).filter((f:any)=>!f.notUsed&&!f.supersededBy&&!f.automaticReadingFailed&&(f.awaitingOcr||f.incomplete||f.triageOnly||f.targetedOcrPending));
+  const automatic=automaticFiles.length>0;
+  const fieldWillBeRead=(r:any)=>['review','missing'].includes(r.status)&&!['conflicting_values','invalid_identifier','trade_name','qualified_name','spreadsheet_calculation'].includes(r.reviewReason?.code)&&automaticFiles.some((f:any)=>
+    f.targetedOcrPending&&f.targetedFields?.includes(r.field)||(f.awaitingOcr||f.incomplete||f.triageOnly)&&(r.sourceDocuments?.includes(f.name)||String(r.source||'').includes(f.name)));
   const rows: any[] = job.comparisons || [], issues: any[] = job.issues || [];
   const items: ReportItem[] = [];
   for (const warning of job.supportWarnings || [])
@@ -41,16 +45,16 @@ export function demandReport(job: any, intake?: any): DemandReport | undefined {
   for (const r of rows.filter(r => r.status === "different"))
     items.push({ kind: "erro", title: r.label || r.field, detail: fieldDetail(r), source: r.source });
   for (const r of rows.filter(r => ["review", "missing", "ambiguous"].includes(r.status)))
-    items.push({ kind: "pendencia", title: r.label || r.field, detail: fieldDetail(r), source: r.source, action: pendingReason(r)?.action });
+    items.push({ kind: "pendencia", title: r.label || r.field, detail: fieldDetail(r), source: r.source, action: fieldWillBeRead(r)?'Aguarde a leitura automática deste campo. As demais pendências serão reavaliadas após o OCR.':pendingReason(r)?.action });
   for (const i of issues.filter(i => blocker.test(i.field)))
-    items.push({ kind: "pendencia", title: i.label || "Documento", detail: i.message, source: i.source, action: i.pendingReason?.action });
+    items.push({ kind: "pendencia", title: i.label || "Documento", detail: automaticFiles.some((f:any)=>f.name===i.source)?'Este arquivo ainda tem leitura ou releitura automática pendente. O resultado será atualizado após o processamento.':i.message, source: i.source, action: automaticFiles.some((f:any)=>f.name===i.source)?'Aguarde a leitura automática deste arquivo.':i.pendingReason?.action });
   for (const r of rows.filter(r => r.status === "accepted"))
     items.push({ kind: "aviso", title: "Divergência aceita: " + (r.label || r.field), detail: `Documento: ${r.found}. GLPI: ${r.expected}. Justificativa de ${r.acceptance?.author || "usuário"}: ${r.acceptance?.note || ""}` });
   const named = new Set(items.map(i => i.source).filter(Boolean));
   for (const f of (job.files || []).filter((f: any) => f.readingScope === "unknown" && !named.has(f.name)))
     items.push({ kind: "pendencia", title: "Anexo ainda não identificado", source: f.name, detail: f.problem
       ? (/fake worker|cannot find module|tempor/i.test(f.problem) ? "A leitura falhou por um problema temporário do servidor; o portal vai ler o arquivo de novo." : `A leitura falhou: ${String(f.problem).slice(0, 160)}`)
-      : f.method === "Identificação inicial" ? "O anexo passou só pela identificação inicial e aguarda a leitura completa. Fotos e digitalizações são lidas pelo OCR de hora em hora, das 07h40 às 19h40." : "Abra o anexo e confira se ele é o contrato." });
+      : f.method === "Identificação inicial" ? "O anexo passou só pela identificação inicial e aguarda a leitura completa. Fotos e digitalizações entram nos próximos lotes automáticos de OCR. O monitor da fila informa atrasos; não é necessário reenviar o arquivo." : "Abra o anexo e confira se ele é o contrato." });
   if (intake?.approvalCoverage === "partial")
     items.push({ kind: "aviso", title: "Aprovações do GLPI não consultadas", detail: "A integração não tem permissão para ler as aprovações deste chamado. Se o contrato foi enviado numa aprovação, ele ainda não aparece aqui." });
   if (intake?.documentsAvailable === false)
@@ -65,7 +69,7 @@ export function demandReport(job: any, intake?: any): DemandReport | undefined {
   if (job.status === "Aguardando correção")
     return { situation: "Aguardando correção", reason: `${errors || "Um"} campo(s) do contrato diferem do pedido no GLPI.`, next: "Solicite a correção do contrato ou da referência no GLPI, conforme cada erro abaixo.", items };
   if (job.status === "Conferência parcial")
-    return { situation: "Conferência parcial", reason: `Nenhum erro encontrado, mas ${pending} item(ns) precisam de conferência humana.`, next: "Confira no original cada pendência abaixo e confirme ou corrija a leitura.", items };
+    return { situation: automatic?"Leitura automática pendente":"Conferência parcial", reason: automatic?`Há ${pending} item(ns) ainda inconclusivos e documentos na fila de leitura ou releitura automática. Ainda não é possível concluir a conferência.`:`Há ${pending} item(ns) inconclusivos. Veja o motivo e a ação específica de cada pendência.`, next: automatic?"Aguarde os próximos lotes. Não é necessário confirmar a leitura agora. Pendências de referência ou autorização indicadas abaixo continuam exigindo uma decisão do responsável.":"Resolva somente as exceções indicadas abaixo: referência ambígua no GLPI, conflito no documento ou leitura que permaneceu inconclusiva após as tentativas automáticas.", items };
   const missing = issues.find(i => i.field === "contractMissing");
   const first = issues.find(i => i.label === "Contrato não lido");
   return {

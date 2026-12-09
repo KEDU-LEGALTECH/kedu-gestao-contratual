@@ -1,3 +1,4 @@
+import {scopedOcrHealth} from './ocr-health.js';
 import type { Express } from "express";
 import multer from "multer";
 import { acceptStored } from "./stored-upload.js";
@@ -36,6 +37,14 @@ export async function processingView(did:string) {
  return {status:"Analisando",revision:job.revision,ticket_hash:job.ticket_hash,issues:[],values:{},files:[],templates:[]};
 }
 export function registerProcessingRoutes(app:Express,process:(did:string,userId?:string|null,download?:any,force?:boolean)=>Promise<any>=processContract) {
+ app.get('/api/processing/ocr-health',async(req:any,res)=>{
+  permit(req.user,'files');permit(req.user,'bank');
+  const ids=new Set<string>();
+  for(const d of await sql.all('SELECT * FROM demands')){
+   try{access(req.user,d);ids.add(d.id);}catch(error:any){if(error.status!==403)throw error;}
+  }
+  res.setHeader('Cache-Control','no-store');res.json(await scopedOcrHealth(sql,ids));
+ });
  app.get('/api/processing/progress',async (req:any,res)=>{
   permit(req.user,'files');permit(req.user,'bank');
   const ids=new Set(z.string().max(100000).parse(req.query.ids).split(',').filter(Boolean));
@@ -206,7 +215,7 @@ export function registerProcessingRoutes(app:Express,process:(did:string,userId?
    await auditAsync(d.id, req.user.id, "Correção manual do preenchimento: "+Object.keys(values).join(", ")+(file?"; nova cópia do documento preservada":"")+". Não constitui aprovação jurídica.");
    await saveProcessingResult(d.id);
   });
-  if(file)await queueCurrentReading(d.id);
+  if(file)await queueCurrentReading(d.id,true);
   res.json(await processingView(d.id));
  });
  app.post("/api/demands/:id/processing/export",async (req:any,res)=>{

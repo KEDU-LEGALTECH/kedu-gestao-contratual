@@ -8,13 +8,13 @@ export function fileProgress(doc:any,file:any,queue:any,active:any,targeted=fals
  const ocr=!!(reading.awaitingOcr||reading.incomplete);
  const state=active?.documentId===String(doc.id)?'running':
   (recovery||targeted)&&['queued','retry','running'].includes(queue?.state)?'queued':
-  !recovery?'completed':reading.awaitingOcr&&queue?.state!=='exhausted'?'waiting':file?.problem||reading.problem||reading.incomplete||queue?.state==='exhausted'?'failed':'waiting';
+  targeted&&queue?.state==='exhausted'?'failed':!recovery&&!targeted?'completed':reading.awaitingOcr&&queue?.state!=='exhausted'?'waiting':file?.problem||reading.problem||reading.incomplete||queue?.state==='exhausted'?'failed':'waiting';
  return {documentId:String(doc.id),name:file?.name||doc.name||'Anexo',state,
   targeted:state==='running'?!!active.targeted:targeted,
   page:state==='running'?active.page:undefined,
   completedPages:reading.completedPages?.length||(!recovery?reading.pages||0:0),totalPages:reading.pages,
   detail:state==='running'?(active.targeted?'Relendo página com campos pendentes':'Obtendo ou lendo o arquivo'):
-   state==='queued'?(ocr?'Leitura automática com OCR agendada; não é necessário reenviar o arquivo':queue.state==='retry'?'Nova tentativa programada':'Aguardando a vez na fila'):
+   state==='queued'?(targeted?'Releitura automática dos campos pendentes agendada; os dados já confirmados serão preservados':ocr?'Leitura automática com OCR agendada; não é necessário reenviar o arquivo':queue.state==='retry'?'Nova tentativa programada':'Aguardando a vez na fila'):
    state==='failed'?(queue?.state==='exhausted'?'A recuperação automática não concluiu a leitura. O original foi preservado e a pendência precisa de diagnóstico.':reading.incomplete?'Leitura parcial: há páginas pendentes':file?.problem||reading.problem||'Tentativas automáticas esgotadas'):
    state==='waiting'?(reading.awaitingOcr?reading.problem:'Ainda não há tentativa automática agendada'):'Leitura concluída; a conferência dos dados é uma etapa separada',
   nextAttempt:state==='queued'&&queue.state==='retry'?new Date(queue.available_at).toISOString():undefined,
