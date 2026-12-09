@@ -45,12 +45,12 @@ test("instâncias sobrepostas só retomam leitura parada há mais tempo que qual
 
 test("leitor de OCR no GitHub Actions só pega demandas com arquivo aguardando OCR", async () => {
   const db = new DatabaseSync(":memory:");
-  db.exec("CREATE TABLE processing_files(id TEXT,demand_id TEXT,ticket_hash TEXT,extracted TEXT)");
+  db.exec("CREATE TABLE processing_files(id TEXT,demand_id TEXT,ticket_hash TEXT,extracted TEXT,document_id TEXT NOT NULL DEFAULT '7')");
   db.exec(readFileSync("migrations/017.sql", "utf8"));
   db.exec(readFileSync("migrations/018.sql", "utf8"));
   try {
-    db.prepare("INSERT INTO processing_files VALUES('f1','digital','h',?)").run(JSON.stringify({ text: "Contrato" }));
-    db.prepare("INSERT INTO processing_files VALUES('f2','escaneado','h',?)").run(JSON.stringify({ awaitingOcr: true }));
+    db.prepare("INSERT INTO processing_files(id,demand_id,ticket_hash,extracted) VALUES('f1','digital','h',?)").run(JSON.stringify({ text: "Contrato" }));
+    db.prepare("INSERT INTO processing_files(id,demand_id,ticket_hash,extracted) VALUES('f2','escaneado','h',?)").run(JSON.stringify({ awaitingOcr: true }));
     const queue = new ReadingJobQueue(db, () => 1000, 60000);
     await queue.enqueue("digital", "h");
     await queue.enqueue("escaneado", "h");

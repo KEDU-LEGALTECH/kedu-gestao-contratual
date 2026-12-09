@@ -4,7 +4,7 @@ import { acceptStored } from "./stored-upload.js";
 import { z } from "zod";
 import { all, one, run, db, id, now, audit, sql, auditAsync } from "./db.js";
 import { access,permit,permissions,allocateAddendum,invalidate } from "./workflow.js";
-import { ensureProcessing,processContract,processingSource,saveProcessingResult,buildProcessingPlan,processingFileProgress,resolutionSignature,divergenceField,divergenceSignature } from "./contract-processing.js";
+import { ensureProcessing,processContract,processingSource,saveProcessingResult,buildProcessingPlan,processingFileProgress,resolutionSignature,divergenceField,divergenceSignature,queueCurrentReading } from "./contract-processing.js";
 import {plausibleFieldValue} from "./field-plausibility.js";
 import { editableKeys,extractProcessingFile,normalizeValue } from "./processing-extract.js";
 import { sha256,officialValues } from "./official-templates.js";
@@ -162,7 +162,7 @@ export function registerProcessingRoutes(app:Express,process:(did:string,userId?
    const plan=await buildProcessingPlan(d.id);
    if(!plan || plan.job.status==="Analisando" || plan.job.revision!==b.revision || plan.job.ticket_hash!==plan.ticket.hash)throw Object.assign(Error("A leitura mudou. Reabra o documento antes de confirmar."),{status:409});
    const current=plan.files.find(f=>f.id===req.params.file),file=current && await sql.one("SELECT * FROM processing_files WHERE id=? AND demand_id=?", current.id, d.id);
-   if(file && JSON.parse(file.extracted).incomplete)throw Error('A leitura está incompleta. Envie o documento dividido em partes ou uma cópia com texto acessível antes de confirmar.');
+   if(file && JSON.parse(file.extracted).incomplete)throw Error('A leitura está incompleta e não pode ser confirmada. Aguarde a recuperação automática das páginas pendentes; o original permanece disponível.');
    if(!file || file.problem || !current.needsReview || !current.text)throw Object.assign(Error("Este arquivo não está disponível para confirmação de leitura."),{status:409});
    await sql.run("INSERT INTO processing_file_reviews VALUES(?,?,?,?) ON CONFLICT(file_id) DO UPDATE SET extraction_hash=excluded.extraction_hash,author=excluded.author,created=excluded.created", file.id, sha256(Buffer.from(file.extracted)), req.user.id, now());
    for(const field of current.fieldReviews)if(field.values.length===1)await recordReadingGold(file.id,field.key,field.values[0],sha256(Buffer.from(file.extracted)),req.user.id,field.excerpt||'Leitura completa conferida pelo usuário no original.');
@@ -192,21 +192,21 @@ export function registerProcessingRoutes(app:Express,process:(did:string,userId?
    if(!supportedReading.test(readingFilename(req.file.buffer,req.file.originalname)))throw Error("Envie PDF, imagem, Word, ODT, XLSX, PPTX, TXT ou CSV de até 20 MB.");
    if(!JSON.parse(ticket.payload).documents.some((x:any)=>String(x.id)===b.document_id))throw Error("Selecione qual anexo está sendo corrigido.");
    const extracted=await readProcessingFile(req.file.buffer,req.file.originalname);
-   if(extracted.awaitingOcr)throw Object.assign(Error('Este arquivo é imagem ou digitalização e precisa do leitor com OCR, que ainda não está ativo nesta hospedagem. Envie o documento em PDF com texto ou Word.'),{status:503});
-   if(extracted.problem)throw Error(extracted.problem);
+   if(extracted.problem&&!extracted.awaitingOcr&&!extracted.incomplete&&!extracted.transient)throw Error(extracted.problem);
    file={name:req.file.originalname.replace(/[\r\n\\/]/g,"_").slice(0,180),extracted};
   }
   await get(req,true);
   await sql.transaction(async () => {
    const latest=await ensureProcessing(d.id);
    if(latest.revision!==b.revision || latest.ticket_hash!==ticket.hash || latest.status==="Analisando")throw Object.assign(Error("A análise mudou durante a leitura. Reabra a demanda."),{status:409});
-   if(file)await saveProcessingFile({id:id(),demand_id:d.id,document_id:b.document_id!,ticket_hash:ticket.hash+":correction:"+id(),name:file.name,mime:req.file.mimetype||"application/octet-stream",bytes:req.file.buffer,extracted:JSON.stringify(file.extracted),problem:"",created:now()});
+   if(file)await saveProcessingFile({id:id(),demand_id:d.id,document_id:b.document_id!,ticket_hash:ticket.hash+":correction:"+id(),name:file.name,mime:req.file.mimetype||"application/octet-stream",bytes:req.file.buffer,extracted:JSON.stringify(file.extracted),problem:file.extracted.problem||"",created:now()});
    const changed=await sql.run("UPDATE contract_processing SET overrides=?,template_id=?,revision=revision+1,updated=? WHERE demand_id=? AND revision=?", JSON.stringify({...JSON.parse(job.overrides),...values}), b.template_id||job.template_id, now(), d.id, b.revision);
    if(!changed.changes)throw Error("Conflito de edição. Reabra a demanda.");
    await invalidate(d.id);
    await auditAsync(d.id, req.user.id, "Correção manual do preenchimento: "+Object.keys(values).join(", ")+(file?"; nova cópia do documento preservada":"")+". Não constitui aprovação jurídica.");
    await saveProcessingResult(d.id);
   });
+  if(file)await queueCurrentReading(d.id);
   res.json(await processingView(d.id));
  });
  app.post("/api/demands/:id/processing/export",async (req:any,res)=>{

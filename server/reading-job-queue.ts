@@ -1,9 +1,13 @@
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID} from 'node:crypto';
 import {sqliteSql,type Sql} from './sql.js';
+import {currentReadingFileSql} from './current-reading-file.js';
 
 type Job={demand_id:string;ticket_hash:string;attempts:number;progress:number;last_error?:string};
 const ocrOwner='ocr-worker:';
+const awaitingOcrSql=(dialect:string)=>dialect==='postgres'
+ ? "(f.extracted::jsonb->'awaitingOcr'='true'::jsonb OR f.extracted::jsonb->'incomplete'='true'::jsonb)"
+ : "(json_extract(f.extracted,'$.awaitingOcr')=1 OR json_extract(f.extracted,'$.incomplete')=1)";
 
 /** Durable demand queue. The backend instance lease guarantees one API owner per database;
  * on PostgreSQL an advisory lock also serializes claims between processes. */
@@ -40,21 +44,23 @@ export class ReadingJobQueue {
    if(reopenFailed)await this.sql.run("UPDATE reading_jobs SET state='queued',attempts=0,available_at=?,updated=?,last_error='' WHERE demand_id=? AND ticket_hash=? AND (state='done' OR (state='exhausted' AND updated<=?))",at,at,demand,hash,at-24*3600000);
    // A hosted API cannot perform OCR. Keep the handoff across scans and retries;
    // real digital work may explicitly reclaim a mixed demand for the API.
+   // A legacy API attempt is not an OCR attempt. Hand it over once without waiting a day;
+   // failures already owned by OCR retain the bounded retry/cooldown policy.
+   if(deferredOcr)await this.sql.run("UPDATE reading_jobs SET state='queued',attempts=0,available_at=?,updated=? WHERE demand_id=? AND ticket_hash=? AND state='exhausted' AND last_error NOT LIKE 'ocr-worker:%'",at,at,demand,hash);
    if(deferredOcr)await this.sql.run("UPDATE reading_jobs SET last_error=? || last_error WHERE demand_id=? AND ticket_hash=? AND state IN('queued','retry') AND last_error NOT LIKE 'ocr-worker:%'",ocrOwner,demand,hash);
    else await this.sql.run("UPDATE reading_jobs SET last_error=substr(last_error,12) WHERE demand_id=? AND ticket_hash=? AND state IN('queued','retry') AND last_error LIKE 'ocr-worker:%'",demand,hash);
   });
  }
  async settleIdle(demand:string,hash:string){
-  await this.ready;
-  await this.sql.run("UPDATE reading_jobs SET state='done',owner=NULL,updated=?,last_error='' WHERE demand_id=? AND ticket_hash=? AND state IN('queued','retry') AND last_error NOT LIKE 'ocr-worker:%'",this.time(),demand,hash);
+  // Serialize with enqueue/claim so a new correction cannot lose its OCR reservation.
+  return this.serialized(()=>this.sql.run(`UPDATE reading_jobs AS j SET state='done',owner=NULL,updated=?,last_error='' WHERE demand_id=? AND ticket_hash=? AND state IN('queued','retry')
+   AND (last_error NOT LIKE 'ocr-worker:%' OR NOT EXISTS(SELECT 1 FROM processing_files f WHERE f.demand_id=j.demand_id AND ${currentReadingFileSql()} AND ${awaitingOcrSql(this.sql.dialect)}))`,this.time(),demand,hash));
  }
  claim(deferredOcrOnly=false,apiOnly=false):Promise<Job|undefined> {
   const at=this.time();
-  const awaitingOcr=this.sql.dialect==='postgres'
-   ? "(f.extracted::jsonb->'awaitingOcr'='true'::jsonb OR f.extracted::jsonb->'incomplete'='true'::jsonb)"
-   : "(json_extract(f.extracted,'$.awaitingOcr')=1 OR json_extract(f.extracted,'$.incomplete')=1)";
+  const awaitingOcr=awaitingOcrSql(this.sql.dialect);
   const scope=deferredOcrOnly
-   ? `AND EXISTS(SELECT 1 FROM processing_files f WHERE f.demand_id=j.demand_id AND f.ticket_hash=j.ticket_hash AND ${awaitingOcr})`
+   ? `AND EXISTS(SELECT 1 FROM processing_files f WHERE f.demand_id=j.demand_id AND ${currentReadingFileSql()} AND ${awaitingOcr})`
    : '';
   return this.serialized(()=>this.sql.one(`UPDATE reading_jobs SET state='running',owner=?,attempts=attempts+1,updated=?
    WHERE (demand_id,ticket_hash)=(SELECT j.demand_id,j.ticket_hash FROM reading_jobs j

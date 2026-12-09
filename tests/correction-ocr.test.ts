@@ -1,0 +1,33 @@
+import {test,after} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';
+import express from 'express';import {readingPdf} from './reading-fixtures.js';
+process.env.DATABASE_PATH=join(mkdtempSync(join(tmpdir(),'kedu-correction-ocr-')),'test.sqlite');
+process.env.NODE_ENV='test';process.env.DEMO_SEED='false';process.env.KEDU_ROLE='api';process.env.GLPI_MODE='demo';
+const {sql,now}=await import('../server/db.js');
+const {registerProcessingRoutes,processingView}=await import('../server/processing-routes.js');
+const {runReadingCycle,saveProcessingResult}=await import('../server/contract-processing.js');
+const {fileBytes}=await import('../server/processing-files.js');
+await sql.run("INSERT INTO users VALUES('u','Teste','u@test.local','Administrador','unused')");
+await sql.run("INSERT INTO demands(id,glpi_id,type,stage,priority,owner,due,data,created) VALUES('d','42','Contrato de garantia','Recebido','Normal','u','','{}',?)",now());
+const raw={externalId:'42',title:'Análise contratual',content:'<p>CNPJ: 11.444.777/0001-61</p>',documents:[{id:'7',name:'Contrato.pdf'}],documentsAvailable:true,followups:[],groups:[],status:'2'};
+await sql.run("INSERT INTO glpi_tickets VALUES('42','real',?,'2','hash',?,'{}','vinculado','d',?,?,NULL)",raw.title,JSON.stringify(raw),now(),now());
+const original=readingPdf(false);const extracted=JSON.stringify({text:'CONTRATO DE PRESTAÇÃO DE SERVIÇOS',fields:{},method:'Texto do PDF',pages:1});
+await sql.run('INSERT INTO processing_files(id,demand_id,document_id,ticket_hash,name,mime,bytes,extracted,problem,created) VALUES(?,?,?,?,?,?,?,?,?,?)','original','d','7','hash','Contrato.pdf','application/pdf',original,extracted,'',now());
+const app=express();app.use(express.json());app.use((req:any,_res,next)=>{req.user={id:'u',role:'Administrador'};next();});registerProcessingRoutes(app);
+app.use((e:any,_q:any,res:any,_n:any)=>res.status(e.status||400).json({error:e.message}));
+const server=app.listen(0,'127.0.0.1');await new Promise<void>(resolve=>server.on('listening',resolve));const base=`http://127.0.0.1:${(server.address() as any).port}`;
+after(()=>new Promise<void>(resolve=>server.close(()=>resolve())));
+test('envio corrigido escaneado é preservado e agendado sem confirmar leitura ou alterar o original',async()=>{
+ await processingView('d');const before=(await saveProcessingResult('d'))!;const scan=readingPdf(true),form=new FormData();
+ form.set('revision',String(before.revision));form.set('values','{}');form.set('document_id','7');form.set('file',new Blob([new Uint8Array(scan)]),'Contrato-corrigido.pdf');
+ const response=await fetch(base+'/api/demands/d/processing/correct',{method:'POST',body:form});const result=await response.json();assert.equal(response.status,200,JSON.stringify(result));
+ assert.notEqual(result.status,'Sem erros');assert.equal(result.files.length,1);assert.equal(result.files[0].corrected,true);assert.equal(result.files[0].awaitingOcr,true);
+ const corrected=await sql.one("SELECT * FROM processing_files WHERE id<>'original'");assert.match(corrected.ticket_hash,/^hash:correction:/);assert.deepEqual(await fileBytes(corrected),scan);
+ assert.deepEqual(await fileBytes(await sql.one("SELECT * FROM processing_files WHERE id='original'")),original);
+ for(let i=0;i<2;i++){await runReadingCycle(10000);const j=await sql.one("SELECT state,attempts,last_error FROM reading_jobs WHERE demand_id='d'");assert.equal(j.state,'queued');assert.equal(j.attempts,0);assert.match(j.last_error,/^ocr-worker:/);}
+ assert.equal((await sql.one('SELECT count(*) AS n FROM processing_file_reviews')).n,0);
+ assert.equal((await sql.one('SELECT count(*) AS n FROM processing_field_reviews')).n,0);
+ const stale=new FormData();stale.set('revision',String(before.revision));stale.set('values','{}');
+ assert.equal((await fetch(base+'/api/demands/d/processing/correct',{method:'POST',body:stale})).status,409);
+});

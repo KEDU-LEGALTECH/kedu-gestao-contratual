@@ -101,7 +101,7 @@ async function fingerprint(did:string) {
  ]);
  // Change this tag whenever a conferência rule changes: every open demand is then recalculated
  // by the next reading cycle, without anyone opening it.
- return sha256(Buffer.from(JSON.stringify(['v56-complete-generic-identification',resolutions,d,templates,contracts,signed,confirmed])));
+ return sha256(Buffer.from(JSON.stringify(['v57-correction-ocr-handoff',resolutions,d,templates,contracts,signed,confirmed])));
 }
 export async function processingSource(did:string) {
  const demand=await sql.one("SELECT * FROM demands WHERE id=?", did);
@@ -504,7 +504,7 @@ export async function buildProcessingPlan(did:string) {
     });
     return {key,label:inputLabels[key]||key,values,observations,expected:request[key]||[],assistedVisualReview:!!assisted,page:assisted?.page||evidence?.page||e.fieldOrigins?.[key]?.[0]?.page||(e.pages===1?1:undefined),excerpt:assisted?.excerpt||evidence?.excerpt||(scope.selected&&['cnpj','razaoSocial'].includes(key)?scope.selected.excerpt:fieldExcerpt(e.text||'',values)),confirmed:!!check&&check.extraction_hash===sha256(Buffer.from(f.extracted))&&values.length===1&&sameRequestedValue(key,check.value,values[0])};
    }):[],
-   contractForComparison:contractIds.has(f.id),readingScope:contractReadingScope(f.name,f).kind,available:!!f.byteLength,regionReading:readerAvailable(),incomplete:!!e.incomplete,role:attachmentRole(f.name,e.text||''),notUsed:unusedFiles.has(f.id),supersededBy:superseded.get(f.document_id),
+   contractForComparison:contractIds.has(f.id),readingScope:contractReadingScope(f.name,f).kind,available:!!f.byteLength,regionReading:readerAvailable(),awaitingOcr:!!e.awaitingOcr,triageOnly:!!e.triageOnly,incomplete:!!e.incomplete,role:attachmentRole(f.name,e.text||''),notUsed:unusedFiles.has(f.id),supersededBy:superseded.get(f.document_id),
    readingValidatedAutomatically:automaticReadingCheck(e,attachmentRole(f.name,e.text||''),request),
    reviewFields:Object.entries(candidates).filter(([,vs])=>vs.some(c=>c.fileId===f.id)).map(([key])=>inputLabels[key]||key),
    warnings:e.warnings||[],ocrEngine:e.ocrEngine,preprocessing:e.preprocessing||[],formulaCount:e.formulaCount||0,calculatedFields:Object.entries(e.calculatedFields||{}).map(([key,values])=>({key,label:inputLabels[key]||key,values})),identification:identifyDocumentHeading(f.name,e.text||""),id:f.id,document_id:f.document_id,name:f.name,mime:f.mime,problem:f.problem,method:e.method,confidence:e.confidence,pages:e.pages,
@@ -777,6 +777,14 @@ async function drainReadingQueue(deadline=Infinity) {
 let scanningRecovery=false;
 // Serverless instances overlap: a running job is reclaimed only after outliving any invocation (800 s).
 const readingQueue=()=>durableQueue??=new ReadingJobQueue(sql,Date.now,role==='api'||deferredOcrWorker?20*60000:0);
+/** A saved replacement is queued against the ticket, while its original stays immutable. */
+export async function queueCurrentReading(did:string){
+ const {demand,ticket}=await processingSource(did);
+ if(!ticket||!demand||['Concluído','Cancelado','Em assinatura'].includes(demand.stage))return;
+ const digital=await needsFileRecovery(did,ticket.hash),deferred=await needsDeferredRecovery(did,ticket.hash);
+ if(digital||deferred)await readingQueue().enqueue(did,ticket.hash,true,true,!digital&&deferred);
+ else await readingQueue().settleIdle(did,ticket.hash);
+}
 /** Updates saved results and queues every demand whose files still need reading. */
 async function scanDemands(deadline=Infinity){
   const queue=readingQueue();

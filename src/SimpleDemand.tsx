@@ -22,10 +22,15 @@ export function SimpleDemand({detail,data,can,api,action,busy,onBack,onAdvanced,
  const [manual,setManual]=useState(false);
  useEffect(()=>{setJob(detail.processing);},[detail.processing]);
  useEffect(()=>{
-  if(job?.status!=="Analisando" || !can("files") || !can("bank"))return;
-  const timer=setInterval(()=>{api(`/demands/${detail.id}/processing`).then(setJob).catch((e:any)=>setMessage(e.message));},2500);
-  return()=>clearInterval(timer);
- },[job?.status,detail.id]);
+  const pending=(job?.files||[]).some((f:any)=>!f.supersededBy&&f.readingScope!=='support'&&(f.awaitingOcr||f.incomplete||f.triageOnly));
+  if((job?.status!=="Analisando"&&!pending) || !can("files") || !can("bank") || ['Concluído','Cancelado','Em assinatura'].includes(detail.stage))return;
+  let active=true,inFlight=false;
+  const timer=setInterval(()=>{
+   if(inFlight||document.visibilityState==='hidden')return;inFlight=true;
+   api(`/demands/${detail.id}/processing`).then((result:any)=>{if(active)setJob(result);}).catch((e:any)=>{if(active)setMessage(e.message);}).finally(()=>{inFlight=false;});
+  },job?.status==="Analisando"?2500:10000);
+  return()=>{active=false;clearInterval(timer);};
+ },[job,detail.id]);
  const ready=job?.status==="Sem erros",analyzing=job?.status==="Analisando",partial=job?.status==="Conferência parcial";
  const readingFiles=(job?.files||[]).filter((file:any)=>file.readingScope!=='support');
  const counts={errors:(job?.comparisons||[]).filter((r:any)=>r.status==='different').length,pending:(job?.comparisons||[]).filter((r:any)=>['missing','review','ambiguous'].includes(r.status)).length};
@@ -63,12 +68,12 @@ export function SimpleDemand({detail,data,can,api,action,busy,onBack,onAdvanced,
    {can("write") && can("files") && can("bank") && <form key={job.revision} onSubmit={e=>{
     e.preventDefault();const f=new FormData(e.currentTarget),values:Record<string,string>={};
     for(const key of keys)if(f.has(key)){values[key]=String(f.get(key)||"");f.delete(key);}
-    f.set("values",JSON.stringify(values));f.set("revision",String(job.revision));const file=f.get("file") as File;if(!file?.size)f.delete("file");
-    action(()=>api(`/demands/${detail.id}/processing/correct`,f),"Correções salvas e validadas novamente.");
+    f.set("values",JSON.stringify(Object.fromEntries(Object.entries(values).filter(([key,value])=>value!==String(job.values?.[key]||"")))));f.set("revision",String(job.revision));const file=f.get("file") as File;if(!file?.size)f.delete("file");
+    action(async()=>{const result=await api(`/demands/${detail.id}/processing/correct`,f);setJob(result);return result;},file?.size?"Arquivo recebido. A leitura e a conferência serão atualizadas automaticamente; acompanhe o andamento nesta tela.":"Correções salvas e validadas novamente.");
    }}>
     <div className="form-grid">{keys.map(key=><label key={key}>{labels[key]}{key==="matriz"?<select name={key} defaultValue={job.values?.[key]||""}><option value="">Selecione a matriz correta</option>{matrices.map((m:any)=><option key={m.id} value={m.id}>{m.id} · {m.school}</option>)}</select>:key==="modalidade"?<select name={key} defaultValue={job.values?.[key]||""}><option value="">Selecione</option>{["Garantia Completa","Garantia Conjunta","Garantia Prevista"].map(x=><option key={x}>{x}</option>)}</select>:<input name={key} type={dateKeys.includes(key)?"date":"text"} defaultValue={job.values?.[key]||""} placeholder={["remuneracao","garantia","repasse","repasseSegundo"].includes(key)?"Ex.: 11,84%":undefined}/>}<small className="correction-hint">{issues.filter((i:any)=>i.field===key).map((i:any)=>[i.message,i.found?`Encontrado: ${i.found}.`:"",i.expected?`Solicitado: ${i.expected}.`:""].join(" ")).join(" ")}</small></label>)}</div>
-    {filesProblem && <details className="pending-groups" open><summary>Anexar versão com correção de conteúdo</summary><p>Use somente quando houver uma correção do conteúdo contratual. Para falha de leitura, confira o original ou atualize a leitura. O original será preservado; formatos aceitos: PDF, imagem, Word, ODT, XLSX, PPTX, TXT ou CSV, até 20 MB.</p><label>Anexo que está sendo corrigido<select name="document_id" defaultValue=""><option value="">Selecione</option>{(detail.glpiIntake?.documents||[]).map((f:any)=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label><label>Versão corrigida<input type="file" name="file" accept=".docx,.doc,.pdf,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp,.gif,.txt,.csv,.odt,.xlsx,.pptx"/></label></details>}
-    {(keys.length>0 || filesProblem || issues.some((i:any)=>i.field==="template")) && <button className="primary" disabled={busy}>Salvar correções e validar</button>}
+    {!!detail.glpiIntake?.documents?.length && <details className="pending-groups" open={filesProblem}><summary>Anexar versão com correção de conteúdo</summary><p>Use somente quando houver uma correção do conteúdo contratual. Para falha de leitura, confira o original ou atualize a leitura. O original será preservado. Imagens e digitalizações entram automaticamente na fila de OCR; o resultado será atualizado nesta tela. Formatos aceitos: PDF, imagem, Word, ODT, XLSX, PPTX, TXT ou CSV, até 20 MB.</p><label>Anexo que está sendo corrigido<select name="document_id" defaultValue=""><option value="">Selecione</option>{(detail.glpiIntake?.documents||[]).map((f:any)=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label><label>Versão corrigida<input type="file" name="file" accept=".docx,.doc,.pdf,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp,.gif,.txt,.csv,.odt,.xlsx,.pptx"/></label></details>}
+    {(keys.length>0 || filesProblem || !!detail.glpiIntake?.documents?.length || issues.some((i:any)=>i.field==="template")) && <button className="primary" disabled={busy}>Salvar correções e validar</button>}
    </form>}
   </section></Fold>}
   {detail.glpiIntake && <Fold title="Conversa do GLPI" hint={`${detail.glpiIntake.conversation?.length||0} mensagem(ns)`}><section className="simple-source" id="conversa-glpi">

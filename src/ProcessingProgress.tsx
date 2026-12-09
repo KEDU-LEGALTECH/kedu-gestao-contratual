@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-const labels:Record<string,string>={queued:'Na fila',running:'Em leitura',completed:'Leitura concluída',failed:'Com falha',waiting:'Não agendados',skipped:'Fora da leitura automática',unidentified:'Tipo a confirmar'};
+const labels:Record<string,string>={queued:'Na fila',running:'Em leitura',completed:'Leitura concluída',failed:'Com falha',waiting:'Não agendados',skipped:'Fora da leitura automática',unidentified:'Identificação inconclusiva'};
 export function ProcessingProgress({demands,api,detail=false,allowed=true}:{demands:{id:string}[];api:(path:string)=>Promise<any>;detail?:boolean;allowed?:boolean}){
  const ids=demands.map(d=>d.id).sort().join(',');
  const [progress,setProgress]=useState<any>(null),[error,setError]=useState('');

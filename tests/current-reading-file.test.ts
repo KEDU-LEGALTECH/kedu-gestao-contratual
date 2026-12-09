@@ -1,0 +1,34 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {currentReadingFileSql} from '../server/current-reading-file.js';
+import {ReadingJobQueue} from '../server/reading-job-queue.js';
+import {readFileSync} from 'node:fs';
+test('OCR seleciona somente a cópia vigente, incluindo correção sem OCR no original',async()=>{
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
+ db.exec('CREATE TABLE processing_files(demand_id TEXT,document_id TEXT,ticket_hash TEXT,extracted TEXT)');
+ const insert=db.prepare('INSERT INTO processing_files VALUES(?,?,?,?)');
+ insert.run('a','7','hash',JSON.stringify({text:'original digital'}));
+ insert.run('a','7','hash:correction:1',JSON.stringify({awaitingOcr:true}));
+ insert.run('a','7','oldhash:correction:2',JSON.stringify({incomplete:true}));
+ const q=new ReadingJobQueue(db);await q.enqueue('a','hash',false,true,true);
+ const job=(await q.claim(true))!;assert.equal(job.demand_id,'a');await q.finish(job,'done');
+ insert.run('a','7','hash:correction:3',JSON.stringify({text:'correção digital completa'}));
+ await q.enqueue('a','hash',false,true,true);
+ assert.equal(await q.claim(true),undefined,'cópias anteriores pendentes não mantêm OCR ativo após correção completa');
+ await q.settleIdle('a','hash');
+ assert.equal(db.prepare('SELECT state FROM reading_jobs').get()!.state,'done','a API encerra a reserva obsoleta depois da correção digital completa');
+ const rows=db.prepare(`SELECT f.ticket_hash FROM processing_files f WHERE ${currentReadingFileSql('f',"'hash'")}`).all();
+ assert.deepEqual(rows.map(r=>r.ticket_hash),['hash:correction:3']);db.close();
+});
+test('entrega de tarefa legada ao OCR reabre uma única vez e mantém limite de falhas reais',async()=>{
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
+ let time=1000;const q=new ReadingJobQueue(db,()=>time);await q.enqueue('a','hash');
+ db.prepare("UPDATE reading_jobs SET state='exhausted',attempts=3,last_error='lido sem texto nem campos reconhecidos'").run();
+ await q.enqueue('a','hash',false,true,true);
+ let row=db.prepare('SELECT state,attempts,last_error FROM reading_jobs').get()!;
+ assert.equal(row.state,'queued');assert.equal(row.attempts,0);assert.match(String(row.last_error),/^ocr-worker:/);
+ db.prepare("UPDATE reading_jobs SET state='exhausted',attempts=3").run();
+ await q.enqueue('a','hash',false,true,true);row=db.prepare('SELECT state,attempts FROM reading_jobs').get()!;
+ assert.equal(row.state,'exhausted');assert.equal(row.attempts,3,'não cria ciclo ilimitado de tentativas');db.close();
+});

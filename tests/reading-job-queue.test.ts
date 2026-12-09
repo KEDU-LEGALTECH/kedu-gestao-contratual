@@ -6,8 +6,8 @@ import {ReadingJobQueue} from '../server/reading-job-queue.js';
 
 test('API não encerra nem consome tarefa entregue ao OCR, inclusive após retry e interrupção',async()=>{
  const db=new DatabaseSync(':memory:');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
- db.exec('CREATE TABLE processing_files(demand_id TEXT,ticket_hash TEXT,extracted TEXT)');
- db.prepare('INSERT INTO processing_files VALUES(?,?,?)').run('ocr','hash',JSON.stringify({awaitingOcr:true}));
+ db.exec('CREATE TABLE processing_files(demand_id TEXT,ticket_hash TEXT,extracted TEXT,document_id TEXT NOT NULL DEFAULT 7)');
+ db.prepare('INSERT INTO processing_files(demand_id,ticket_hash,extracted) VALUES(?,?,?)').run('ocr','hash',JSON.stringify({awaitingOcr:true}));
  let time=1000;const api=new ReadingJobQueue(db,()=>time,60000),worker=new ReadingJobQueue(db,()=>time,60000);
  try{
   await worker.enqueue('ocr','hash',false,true,true);
@@ -28,15 +28,16 @@ test('API não encerra nem consome tarefa entregue ao OCR, inclusive após retry
 test('worker OCR assume leitura parcial antiga da versão atual sem consumir arquivos digitais completos',async()=>{
  const db=new DatabaseSync(':memory:');
  db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
- db.exec('CREATE TABLE processing_files(demand_id TEXT,ticket_hash TEXT,extracted TEXT)');
+ db.exec('CREATE TABLE processing_files(demand_id TEXT,ticket_hash TEXT,extracted TEXT,document_id TEXT NOT NULL DEFAULT 7)');
  try{
   const q=new ReadingJobQueue(db,()=>100);
   for(const id of ['a-completo','b-versao-antiga','c-parcial','d-aguardando'])await q.enqueue(id,'atual');
-  const insert=db.prepare('INSERT INTO processing_files VALUES(?,?,?)');
+  const insert=db.prepare('INSERT INTO processing_files(demand_id,ticket_hash,extracted) VALUES(?,?,?)');
   insert.run('a-completo','atual',JSON.stringify({text:'Digital completo'}));
   insert.run('b-versao-antiga','antigo',JSON.stringify({incomplete:true}));
   insert.run('c-parcial','atual',JSON.stringify({incomplete:true,completedPages:[2],pendingPages:[1]}));
   insert.run('d-aguardando','atual',JSON.stringify({awaitingOcr:true}));
+  db.exec("UPDATE processing_files SET document_id='7'");
   const partial=(await q.claim(true))!;assert.equal(partial.demand_id,'c-parcial');await q.finish(partial,'done');
   const marked=(await q.claim(true))!;assert.equal(marked.demand_id,'d-aguardando');await q.finish(marked,'done');
   assert.equal(await q.claim(true),undefined);
