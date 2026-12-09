@@ -22,3 +22,12 @@ test('somente o arquivo ativo fica em leitura, inclusive em releitura direcionad
  assert.equal(fileProgress({id:'8'},good,{state:'running'},active).state,'completed');
  assert.equal(fileProgress(doc,good,{state:'queued'},undefined,true).state,'queued');
 });
+
+
+test('OCR agendado informa processamento automático e tarefa esgotada não aparece apenas aguardando',()=>{
+ const waiting={byteLength:100,problem:'Aguardando leitura com OCR',extracted:JSON.stringify({text:'',fields:{},awaitingOcr:true})};
+ const queued=fileProgress(doc,waiting,{state:'queued'},undefined);
+ assert.equal(queued.state,'queued');assert.match(queued.detail,/OCR agendada/);
+ const failed=fileProgress(doc,waiting,{state:'exhausted'},undefined);
+ assert.equal(failed.state,'failed');assert.match(failed.detail,/recuperação automática não concluiu/);
+});

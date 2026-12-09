@@ -156,3 +156,14 @@ e cobertura do GLPI; abertura dos originais; divergência real de taxa; leitura 
 sem aprovação; aviso bancário sem alteração da comparação do contrato; relatórios e
 exportações; responsável e referência de homologação dos modelos utilizados. Testes
 fictícios validam o software, mas não substituem a conferência dos documentos reais.
+
+
+### Recuperação de OCR e documentos corrigidos
+
+A fila e a pré-verificação consideram a cópia corrigida mais recente de cada anexo na versão atual do chamado. O original e as cópias anteriores permanecem preservados. Um envio corrigido que dependa de OCR é aceito e enfileirado automaticamente; a tela acompanha a leitura e atualiza a conferência. Valores do formulário que não foram alterados não são gravados como correção manual.
+
+Uma tarefa esgotada na API pode ser entregue uma vez ao leitor OCR sem gastar suas tentativas nessa hospedagem. Falhas já processadas pelo OCR continuam respeitando tentativas limitadas e intervalo de recuperação; não se apagam pendências nem se aprovam campos sem evidência.
+
+O GitHub oferece duas oportunidades por hora (07h13 a 19h43 de Brasília), com exclusão mútua. Seus agendamentos podem atrasar ou não executar: o histórico e as pendências devem ser verificados na validação da implantação. O merge não comprova o esvaziamento da fila. Gemini continua desativado.
+
+O resumo do workflow informa a quantidade pendente antes e depois da rodada; sucesso da execução não equivale a fila zerada.
