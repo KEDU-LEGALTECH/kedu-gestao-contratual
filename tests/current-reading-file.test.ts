@@ -16,6 +16,8 @@ test('OCR seleciona somente a cópia vigente, incluindo correção sem OCR no or
  insert.run('a','7','hash:correction:3',JSON.stringify({text:'correção digital completa'}));
  await q.enqueue('a','hash',false,true,true);
  assert.equal(await q.claim(true),undefined,'cópias anteriores pendentes não mantêm OCR ativo após correção completa');
+ await q.settleIdle('a','hash');
+ assert.equal(db.prepare('SELECT state FROM reading_jobs').get()!.state,'done','a API encerra a reserva obsoleta depois da correção digital completa');
  const rows=db.prepare(`SELECT f.ticket_hash FROM processing_files f WHERE ${currentReadingFileSql('f',"'hash'")}`).all();
  assert.deepEqual(rows.map(r=>r.ticket_hash),['hash:correction:3']);db.close();
 });

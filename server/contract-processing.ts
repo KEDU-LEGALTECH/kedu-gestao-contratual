@@ -783,6 +783,7 @@ export async function queueCurrentReading(did:string){
  if(!ticket||!demand||['Concluído','Cancelado','Em assinatura'].includes(demand.stage))return;
  const digital=await needsFileRecovery(did,ticket.hash),deferred=await needsDeferredRecovery(did,ticket.hash);
  if(digital||deferred)await readingQueue().enqueue(did,ticket.hash,true,true,!digital&&deferred);
+ else await readingQueue().settleIdle(did,ticket.hash);
 }
 /** Updates saved results and queues every demand whose files still need reading. */
 async function scanDemands(deadline=Infinity){
