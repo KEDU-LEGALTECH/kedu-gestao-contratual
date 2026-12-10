@@ -22,6 +22,11 @@ export function verifiedFieldEvidence(reading:any,key:string,value:string,role:s
  const fields=labelledFields(text);
  const values=distinctRequestedValues(key,fields[key]||[]);
  if(values.length!==1||!sameRequestedValue(key,values[0],value))return false;
+ // A targeted page has independent OCR evidence; it cannot promote the whole document.
+ for(const targeted of reading.targetedReadings||[]){
+  if(!targeted.fields?.includes(key)||targeted.page!==origin?.page||!Number.isInteger(targeted.page))continue;
+  if(verifiedFieldEvidence({...targeted,pages:1,fieldOrigins:{},targetedReadings:[]},key,value,role))return true;
+ }
  if(reading.verifiedFields?.includes(key)&&(reading.fieldConfidence?.[key]??reading.confidence??0)>=85)return true;
  // A low document-wide average must not hide a field independently read by
  // Tesseract and PaddleOCR. Each engine must yield one explicit, equal value.

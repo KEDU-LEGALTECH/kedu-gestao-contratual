@@ -36,6 +36,7 @@ import { AccessRequests } from "./AccessRequests";
 import { PeriodChanges } from "./PeriodChanges";
 import { Reports } from "./Reports";
 import { ProcessingSummary } from './ProcessingSummary';
+import {OcrHealthNotice} from './OcrHealthNotice';
 import { ProcessingProgress } from './ProcessingProgress';
 import { GovernancePanel, SignedHistoryPanel } from "./GovernancePanel";
 import { requiredDataFields, validateData } from "../shared/data-validation";
@@ -712,6 +713,7 @@ export function App() {
           )}
         </header>
         <main>
+          <OcrHealthNotice api={api} allowed={!!can("files")&&!!can("bank")}/>
           <div className="demo-banner">
             <span>
               <span className="demo-dot" />{" "}

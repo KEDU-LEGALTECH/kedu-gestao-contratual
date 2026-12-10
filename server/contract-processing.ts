@@ -1,3 +1,4 @@
+import {recordOcrMonitor} from './ocr-health.js';
 import {qualifiedCompanyName} from './qualification-reading.js';
 import {readingDoubt} from "./reading-doubt.js";
 import {contractReadingScope,isBankDocument,isFilledContract,isSupportDocument} from './contract-reading-scope.js';
@@ -101,7 +102,7 @@ async function fingerprint(did:string) {
  ]);
  // Change this tag whenever a conferência rule changes: every open demand is then recalculated
  // by the next reading cycle, without anyone opening it.
- return sha256(Buffer.from(JSON.stringify(['v57-correction-ocr-handoff',resolutions,d,templates,contracts,signed,confirmed])));
+ return sha256(Buffer.from(JSON.stringify(['v58-targeted-worker-evidence',resolutions,d,templates,contracts,signed,confirmed])));
 }
 export async function processingSource(did:string) {
  const demand=await sql.one("SELECT * FROM demands WHERE id=?", did);
@@ -513,7 +514,9 @@ export async function buildProcessingPlan(did:string) {
 export async function saveProcessingResult(did:string) {
  const plan=await buildProcessingPlan(did);if(!plan)return null;
  const previous=await sql.one('SELECT result FROM contract_processing WHERE demand_id=?', did);
- const result={requested:plan.requested,values:plan.values,origins:plan.origins,supportWarnings:plan.supportWarnings,issues:plan.issues,comparisons:plan.comparisons.map(row=>({...row,evidence:row.evidence||comparisonSources(row,plan.files)})),validationFindings:plan.validationFindings,typeIdentification:plan.typeIdentification,template:plan.template,templates:plan.templates,files:plan.files,type:plan.type,subtype:plan.subtype,fingerprint:await fingerprint(did)};
+ const queueState=(await sql.one('SELECT state FROM reading_jobs WHERE demand_id=? AND ticket_hash=?',did,plan.ticket.hash))?.state;
+ const targets=new Map((await targetedRecovery(did,plan.ticket.hash,plan.comparisons)).map(({file,targets})=>[file.id,targets.flatMap(t=>t.fields)]));
+ const result={requested:plan.requested,values:plan.values,origins:plan.origins,supportWarnings:plan.supportWarnings,issues:plan.issues,comparisons:plan.comparisons.map(row=>({...row,evidence:row.evidence||comparisonSources(row,plan.files)})),validationFindings:plan.validationFindings,typeIdentification:plan.typeIdentification,template:plan.template,templates:plan.templates,files:plan.files.map(f=>({...f,targetedOcrPending:targets.has(f.id)&&queueState!=='exhausted',automaticReadingFailed:queueState==='exhausted'&&(targets.has(f.id)||f.awaitingOcr||f.incomplete),targetedFields:targets.get(f.id)||[]})),type:plan.type,subtype:plan.subtype,fingerprint:await fingerprint(did)};
  const hasReadableDocument=plan.files.some(file=>file.contractForComparison&&file.available);
  const status=processingStatus(plan.issues,plan.comparisons,hasReadableDocument);
  // The area is kept with the result; a change is audited so reports can show movements per period.
@@ -601,7 +604,7 @@ export async function processContract(did:string,userId:string|null=null,downloa
   // Reuse healthy originals and read at most two known pages, one at a time.
   const pendingPlan=await buildProcessingPlan(did);
   let targetedPages=0;
-  for(const entry of deferredOcrWorker?[]:await targetedRecovery(did,ticket.hash,pendingPlan?.comparisons)){
+  for(const entry of !readerAvailable()?[]:await targetedRecovery(did,ticket.hash,pendingPlan?.comparisons)){
    for(const target of entry.targets){
     if(Date.now()>=deadline||targetedPages>=2||await recoveryPaused()&&!force&&userId===null)break;
     targetedPages++;
@@ -616,7 +619,10 @@ export async function processContract(did:string,userId:string|null=null,downloa
     // A confirmation or manual update made while OCR was running wins.
     if((await sql.one('SELECT extracted FROM processing_files WHERE id=?', entry.file.id))?.extracted!==current.extracted)continue;
     if(await sql.one('SELECT file_id FROM processing_file_reviews WHERE file_id=? AND extraction_hash=?', entry.file.id, sha256(Buffer.from(current.extracted))))continue;
-    const merged=JSON.stringify(mergeTargetedReading(before,reread,target));
+    const protectedNow=(await sql.all('SELECT field FROM processing_field_reviews WHERE file_id=? AND extraction_hash=?',entry.file.id,sha256(Buffer.from(current.extracted)))).map(r=>r.field);
+    const safeTarget={...target,fields:target.fields.filter(key=>!protectedNow.includes(key))};
+    if(!safeTarget.fields.length)continue;
+    const merged=JSON.stringify(mergeTargetedReading(before,reread,safeTarget));
     await sql.run('UPDATE processing_files SET extracted=? WHERE id=?', merged, entry.file.id);
     // Confirmed fields were excluded from targets and their original values/evidence remain intact.
     await sql.run('UPDATE processing_field_reviews SET extraction_hash=? WHERE file_id=? AND extraction_hash=?', sha256(Buffer.from(merged)), entry.file.id, sha256(Buffer.from(current.extracted)));
@@ -701,6 +707,10 @@ async function targetedRecovery(did:string,hash:string,comparisons?:any[]){
  }
  return recovery;
 }
+async function targetedDeferred(did:string,hash:string){
+ const entries=await targetedRecovery(did,hash);
+ return entries.length>0&&entries.every(({file,targets})=>targets.every(t=>JSON.parse(file.extracted).targetedAttempts?.findLast((a:any)=>a.signature===t.signature)?.outcome==='deferred'));
+}
 async function needsFileRecovery(did:string,hash:string) {
  const cached=await filesFor(did,hash),ticket=await sql.one('SELECT payload FROM glpi_tickets WHERE external_id=(SELECT glpi_id FROM demands WHERE id=?)', did);
  return (await recoveryFiles(JSON.parse(ticket?.payload||'{}'),cached)).length>0;
@@ -739,7 +749,7 @@ export async function recoveryReason(did:string,hash:string,ignorePause=false){
  const targets=(await targetedRecovery(did,hash)).map(({file,targets})=>`${file.name}: releitura direcionada das páginas ${targets.map(t=>t.page).join(', ')}`);
  return [outer&&'Erro no processamento: '+outer,...reasons,...targets].filter(Boolean).join(' | ')||'Recuperação pendente sem causa identificada';
 }
-async function recoveryProgress(did:string,hash:string){return (await filesFor(did,hash)).reduce((total,f)=>{const e=JSON.parse(f.extracted);return total+(f.byteLength?1:0)+(e.completedPages?.length||0)+Object.keys(e.fields||{}).length;},0);}
+async function recoveryProgress(did:string,hash:string){return (await filesFor(did,hash)).reduce((total,f)=>{const e=JSON.parse(f.extracted);return total+(f.byteLength?1:0)+(e.completedPages?.length||0)+Object.keys(e.fields||{}).length+(e.targetedReadings?.length||0)+(!e.awaitingOcr&&!e.incomplete&&!e.problem&&!f.problem&&e.text?.trim()?1:0);},0);}
 /** deadline: stop claiming new jobs after this moment (a serverless invocation has a time limit). */
 async function drainReadingQueue(deadline=Infinity) {
  if(draining||await recoveryPaused())return;
@@ -748,6 +758,7 @@ async function drainReadingQueue(deadline=Infinity) {
   while(Date.now()<deadline&&!await recoveryPaused()){
    await yieldToServer();
    const job=await durableQueue!.claim(deferredOcrWorker,role==='api');if(!job)break;
+   if(deferredOcrWorker)await recordOcrMonitor(sql,'heartbeat');
    const source=await processingSource(job.demand_id);
    if(!source.ticket||source.ticket.hash!==job.ticket_hash||['Concluído','Cancelado','Em assinatura'].includes(source.demand?.stage)){
     await durableQueue!.finish(job,'superseded');continue;
@@ -757,17 +768,22 @@ async function drainReadingQueue(deadline=Infinity) {
    try {
     if(running.has(job.demand_id)){await durableQueue!.finish(job,'retry','Leitura manual em andamento');continue;}
     const fileRecovery=await needsFileRecovery(job.demand_id,job.ticket_hash);
-    const targets=deferredOcrWorker?[]:await targetedRecovery(job.demand_id,job.ticket_hash);
+    const targets=role==='api'&&!readerAvailable()?[]:await targetedRecovery(job.demand_id,job.ticket_hash);
     if(!fileRecovery&&!targets.length){await durableQueue!.finish(job,'done');continue;}
     const before=await recoveryProgress(job.demand_id,job.ticket_hash);
     const targetedOnly=!fileRecovery;
     await processContract(job.demand_id,null,downloadGlpiAttachment,false,targetedOnly,deadline);
     const after=await recoveryProgress(job.demand_id,job.ticket_hash);
+    if(deferredOcrWorker&&after>before)await recordOcrMonitor(sql,'progress');
     const current=await processingSource(job.demand_id);
     if(current.ticket?.hash!==job.ticket_hash)await durableQueue!.finish(job,'superseded');
-    else if(await (deferredOcrWorker?needsFileRecovery:needsDemandRecovery)(job.demand_id,job.ticket_hash)){
-     const reason=targetedOnly?'targeted-fields':await recoveryReason(job.demand_id,job.ticket_hash);
-     await durableQueue!.finish(job,'retry',reason,after>before?after:undefined,Date.now()>=deadline||!targetedOnly&&onlyTemporary(reason));
+    else if(role==='api'&&!readerAvailable()&&!await needsFileRecovery(job.demand_id,job.ticket_hash)){
+     await durableQueue!.finish(job,'done');await queueCurrentReading(job.demand_id);
+    }
+    else if(await needsDemandRecovery(job.demand_id,job.ticket_hash)){
+     const stillReadingFiles=await needsFileRecovery(job.demand_id,job.ticket_hash);
+     const reason=stillReadingFiles?await recoveryReason(job.demand_id,job.ticket_hash):'targeted-fields';
+     await durableQueue!.finish(job,'retry',reason,after>before?after:undefined,Date.now()>=deadline||stillReadingFiles&&onlyTemporary(reason)||!stillReadingFiles&&await targetedDeferred(job.demand_id,job.ticket_hash));
     }
     else await durableQueue!.finish(job,'done','',after>before?after:undefined);
    }catch(error){await durableQueue!.finish(job,'retry','Tentativa interrompida; resultados anteriores preservados. '+failureDetail(error));}
@@ -778,12 +794,13 @@ let scanningRecovery=false;
 // Serverless instances overlap: a running job is reclaimed only after outliving any invocation (800 s).
 const readingQueue=()=>durableQueue??=new ReadingJobQueue(sql,Date.now,role==='api'||deferredOcrWorker?20*60000:0);
 /** A saved replacement is queued against the ticket, while its original stays immutable. */
-export async function queueCurrentReading(did:string){
+export async function queueCurrentReading(did:string,replacement=false){
  const {demand,ticket}=await processingSource(did);
  if(!ticket||!demand||['Concluído','Cancelado','Em assinatura'].includes(demand.stage))return;
  const digital=await needsFileRecovery(did,ticket.hash),deferred=await needsDeferredRecovery(did,ticket.hash);
- if(digital||deferred)await readingQueue().enqueue(did,ticket.hash,true,true,!digital&&deferred);
- else await readingQueue().settleIdle(did,ticket.hash);
+ const targeted=(await targetedRecovery(did,ticket.hash)).length>0;
+ if(digital||deferred||targeted)await readingQueue().enqueue(did,ticket.hash,replacement||targeted&&!digital,digital||deferred,!digital&&(deferred||targeted),targeted,replacement);
+ else await readingQueue().settleIdle(did,ticket.hash,true);
 }
 /** Updates saved results and queues every demand whose files still need reading. */
 async function scanDemands(deadline=Infinity){
@@ -795,8 +812,10 @@ async function scanDemands(deadline=Infinity){
    if(deferredOcrWorker){
     if(closedInGlpi(d.status))continue;
     const {ticket}=await processingSource(d.id);
-    if(ticket&&await needsFileRecovery(d.id,ticket.hash))
-     await queue.enqueue(d.id,ticket.hash,false,true,true);
+    if(ticket){
+     const files=await needsFileRecovery(d.id,ticket.hash),targeted=(await targetedRecovery(d.id,ticket.hash)).length>0;
+     if(files||targeted)await queue.enqueue(d.id,ticket.hash,targeted&&!files,files,true,targeted);
+    }
     continue;
    }
    const job=await ensureProcessing(d.id);
@@ -806,9 +825,9 @@ async function scanDemands(deadline=Infinity){
     await saveProcessingResult(d.id);
    if(closedInGlpi(d.status))continue;
    const fileRecovery=await needsFileRecovery(d.id,job.ticket_hash),targeted=(await targetedRecovery(d.id,job.ticket_hash)).length>0;
-   if(fileRecovery||targeted)await queue.enqueue(d.id,job.ticket_hash,targeted&&!fileRecovery,fileRecovery);
+   if(fileRecovery||targeted)await queue.enqueue(d.id,job.ticket_hash,targeted&&!fileRecovery,fileRecovery,!fileRecovery&&targeted,targeted);
    else if(await needsDeferredRecovery(d.id,job.ticket_hash))await queue.enqueue(d.id,job.ticket_hash,false,true,true);
-   else await queue.settleIdle(d.id,job.ticket_hash);
+   else await queue.settleIdle(d.id,job.ticket_hash,true);
   }
 }
 export async function scheduleContractProcessing() {

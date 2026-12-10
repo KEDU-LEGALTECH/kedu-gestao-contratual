@@ -82,3 +82,28 @@ test('trabalho concluído só reabre explicitamente para uma nova releitura dire
   await q.finish(target,'done');await q.enqueue('a','hash');assert.equal(await q.claim(),undefined);
  }finally{db.close();}
 });
+
+ test('releitura direcionada sem páginas pendentes fica reservada ao worker e mantém limite de tentativas',async()=>{
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
+ db.exec('CREATE TABLE processing_files(demand_id TEXT,ticket_hash TEXT,extracted TEXT,document_id TEXT)');
+ let time=1000;const q=new ReadingJobQueue(db,()=>time,60000);
+ try{
+  await q.enqueue('target','hash',true,false,true,true);
+  await q.settleIdle('target','hash');assert.equal(await q.claim(false,true),undefined);
+  for(let i=1;i<=3;i++){
+   const j=(await q.claim(true))!;assert.equal(j.attempts,i);assert.equal(j.last_error,'ocr-worker:targeted-fields');
+   await q.finish(j,'retry','targeted-fields');time+=40*60000;
+   await q.enqueue('target','hash',true,false,true,true);
+  }
+  assert.equal(await q.claim(true),undefined,'scanner não reabre tarefa esgotada a cada ciclo');
+  assert.equal((db.prepare('SELECT state FROM reading_jobs').get() as any).state,'exhausted');
+  await q.enqueue('target','hash',true,false,true,true,true);assert.ok(await q.claim(true),'uma nova correção reabre a leitura imediatamente');
+ }finally{db.close();}
+ });
+
+ test('após concluir páginas, o worker conserva a reserva de campos que ainda precisam de releitura',async()=>{
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));db.exec('CREATE TABLE processing_files(demand_id TEXT,ticket_hash TEXT,document_id TEXT,extracted TEXT)');
+ db.prepare('INSERT INTO processing_files VALUES(?,?,?,?)').run('d','hash','7','{"incomplete":true}');
+ let time=0;const q=new ReadingJobQueue(db,()=>time,60000);
+ try{await q.enqueue('d','hash',false,true,true);const j=(await q.claim(true))!;db.exec("UPDATE processing_files SET extracted='{}'");await q.finish(j,'retry','targeted-fields');time+=600000;assert.equal((await q.claim(true))?.last_error,'ocr-worker:targeted-fields');}finally{db.close();}
+ });

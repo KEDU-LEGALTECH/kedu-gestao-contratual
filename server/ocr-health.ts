@@ -1,0 +1,57 @@
+import type {Sql} from './sql.js';
+import {currentReadingFileSql} from './current-reading-file.js';
+
+const monitorKey='ocrMonitor:v1';
+export type OcrMonitor={waitingSince?:string;lastStartedAt?:string;lastHeartbeatAt?:string;lastFinishedAt?:string;lastProgressAt?:string;outcome?:'running'|'completed'|'paused'|'failed'};
+/** Metadata only. Originals and document text never enter the monitoring response. */
+export async function pendingOcrWork(sql:Sql){
+ const pending=sql.dialect==='postgres'?"(f.extracted::jsonb->'awaitingOcr'='true'::jsonb OR f.extracted::jsonb->'incomplete'='true'::jsonb)":"(json_extract(f.extracted,'$.awaitingOcr')=1 OR json_extract(f.extracted,'$.incomplete')=1)";
+ const size=sql.dialect==='postgres'?'(coalesce(f.bytes_size,0)+coalesce(octet_length(f.bytes),0))':'coalesce(length(f.bytes),0)';
+ const open="t.mode='real' AND t.status NOT IN ('5','6') AND d.stage NOT IN ('Concluído','Cancelado','Em assinatura')";
+ const files=await sql.all(`SELECT f.demand_id,f.created FROM processing_files f JOIN demands d ON d.id=f.demand_id JOIN glpi_tickets t ON t.external_id=d.glpi_id WHERE ${open} AND ${currentReadingFileSql('f','t.hash')} AND ${pending} AND ${size}>0`);
+ const targets=await sql.all(`SELECT j.demand_id,j.updated AS created FROM reading_jobs j JOIN demands d ON d.id=j.demand_id JOIN glpi_tickets t ON t.external_id=d.glpi_id WHERE ${open} AND j.ticket_hash=t.hash AND j.state IN ('queued','retry','running','exhausted') AND j.last_error='ocr-worker:targeted-fields'`);
+ return [...files.map(f=>({...f,kind:'file'})),...targets.map(j=>({...j,kind:'targeted'}))];
+}
+export async function recordOcrMonitor(sql:Sql,event:'started'|'heartbeat'|'progress'|'completed'|'paused'|'failed',at=new Date().toISOString()){
+ await sql.transaction(async()=>{
+  const saved=await sql.one('SELECT value FROM settings WHERE key=?',monitorKey);
+  const m:OcrMonitor=saved?JSON.parse(saved.value):{};
+  m.lastHeartbeatAt=at;
+  if(event==='started'){m.lastStartedAt=at;m.outcome='running';m.waitingSince??=at;}
+  if(event==='progress')m.lastProgressAt=at;
+  if(['completed','paused','failed'].includes(event)){m.lastFinishedAt=at;m.outcome=event as OcrMonitor['outcome'];}
+  if(event==='completed'&&!(await pendingOcrWork(sql)).length)delete m.waitingSince;
+  await sql.run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',monitorKey,JSON.stringify(m));
+ });
+}
+/** Operating minutes in Brasília, including the scheduled runs at 07:13–19:43 every day. */
+export function ocrOperatingMinutes(since:number,now:number){
+ if(!Number.isFinite(since)||since>=now)return 0;
+ let minutes=0;
+ const day=86400000,start=Math.max(Math.floor(since/day)*day,Math.floor(now/day)*day-7*day);
+ for(let d=start;d<=now;d+=day)minutes+=Math.max(0,Math.min(now,d+(22*60+43)*60000)-Math.max(since,d+(10*60+13)*60000))/60000;
+ return minutes;
+}
+export function ocrHealth(m:OcrMonitor,pending:number,paused:boolean,oldest:number,now=Date.now()){
+ const lastProgress=Date.parse(m.lastProgressAt||''),lastHeartbeat=Date.parse(m.lastHeartbeatAt||'');
+ const base={pending,lastProgressAt:m.lastProgressAt||null,lastFinishedAt:m.lastFinishedAt||null};
+ if(!pending)return {...base,state:'idle',message:'Nenhum arquivo ou releitura direcionada aguardando OCR neste acesso.'};
+ if(paused)return {...base,state:'paused',message:'A leitura automática está pausada. A fila será retomada quando o administrador reativar a leitura.'};
+ const minute=(now%86400000)/60000,inWindow=minute>=613&&minute<=1363;
+ if(!inWindow)return {...base,state:'scheduled',message:'A fila aguarda o próximo período de leitura automática, das 07h13 às 19h43 de Brasília. Não é necessário reenviar arquivos.'};
+ const waitingSince=Date.parse(m.waitingSince||'');
+ const baseline=Number.isFinite(waitingSince)?Math.max(waitingSince,Number.isFinite(lastProgress)?lastProgress:waitingSince):oldest;
+ const elapsed=ocrOperatingMinutes(baseline,now);
+ if(m.outcome==='failed')return {...base,state:'stalled',message:'O leitor automático encontrou uma falha. Os arquivos foram preservados; o administrador deve verificar a última execução do leitor no GitHub.'};
+ if(elapsed>=120)return {...base,state:'stalled',message:Number.isFinite(lastHeartbeat)&&now-lastHeartbeat<45*60000
+  ?'A fila de OCR está há pelo menos 2 horas de operação sem avanço de leitura. O leitor executou, mas precisa de verificação pelo administrador. Os arquivos foram preservados.'
+  :'Há documentos aguardando OCR há pelo menos 2 horas de operação sem avanço confirmado. O administrador deve verificar se o leitor está habilitado e se a última execução no GitHub terminou com sucesso.'};
+ return {...base,state:'waiting',message:'Leitura automática programada. Os resultados serão atualizados quando os próximos lotes terminarem; não é necessário conferir a leitura agora nem reenviar arquivos.'};
+}
+export async function scopedOcrHealth(sql:Sql,authorizedIds:Set<string>,now=Date.now()){
+ const work=(await pendingOcrWork(sql)).filter(w=>authorizedIds.has(w.demand_id));
+ const saved=await sql.one('SELECT value FROM settings WHERE key=?',monitorKey);
+ const paused=(await sql.one('SELECT value FROM settings WHERE key=?','documentReadingPaused'))?.value==='true';
+ const dates=work.map(w=>typeof w.created==='number'?w.created:Date.parse(w.created)).filter(Number.isFinite);
+ return ocrHealth(saved?JSON.parse(saved.value):{},work.length,paused,dates.length?Math.min(...dates):now,now);
+}

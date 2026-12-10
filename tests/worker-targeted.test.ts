@@ -1,0 +1,22 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {mkdtempSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {readingImage} from './reading-fixtures.js';
+process.env.DATABASE_PATH=join(mkdtempSync(join(tmpdir(),'kedu-worker-targeted-')),'test.sqlite');
+process.env.NODE_ENV='test';process.env.DEMO_SEED='false';process.env.KEDU_ROLE='worker';process.env.KEDU_WORKER_DEFERRED_OCR_ONLY='true';process.env.GLPI_MODE='demo';
+const {sql,now}=await import('../server/db.js');const {runReadingCycle}=await import('../server/contract-processing.js');
+test('worker relê alvo de contrato completo sem flags de página pendente e preserva original e campos confirmados',async()=>{
+ await sql.run("INSERT INTO users VALUES('u','Teste','u@test.local','Administrador','unused')");
+ await sql.run("INSERT INTO demands(id,glpi_id,type,stage,priority,owner,due,data,created) VALUES('d','42','Contrato de garantia','Recebido','Normal','u','','{}',?)",now());
+ const raw={externalId:'42',title:'Análise contratual',content:'<p>CNPJ: 11.444.777/0001-61</p>',documents:[{id:'7',name:'Contrato.png'}],documentsAvailable:true,followups:[],groups:[],status:'2'};
+ await sql.run("INSERT INTO glpi_tickets VALUES('42','real',?,'2','hash',?,'{}','vinculado','d',?,?,NULL)",raw.title,JSON.stringify(raw),now(),now());
+ const previous={text:'CONTRATO DE PRESTAÇÃO DE SERVIÇOS\nCONTRATANTE: ESCOLA EXEMPLO LTDA, CNPJ: ilegível\nCláusula 1: serviços de gestão.',fields:{razaoSocial:['ESCOLA EXEMPLO LTDA']},pages:1,method:'OCR de imagem',needsReview:true,confidence:60};
+ const bytes=readingImage().toBuffer('image/png'),extracted=JSON.stringify(previous);
+ await sql.run('INSERT INTO processing_files(id,demand_id,document_id,ticket_hash,name,mime,bytes,extracted,problem,created) VALUES(?,?,?,?,?,?,?,?,?,?)','f','d','7','hash','Contrato.png','image/png',bytes,extracted,'',now());
+ await sql.run("INSERT INTO contract_processing(demand_id,ticket_hash,status,revision,result,updated) VALUES('d','hash','Conferência parcial',1,?,?)",JSON.stringify({comparisons:[{field:'cnpj',status:'missing',source:'Contrato.png'}]}),now());
+ const {sha256}=await import('../server/official-templates.js');
+ await sql.run("INSERT INTO processing_field_reviews VALUES('f','razaoSocial',?,'ESCOLA EXEMPLO LTDA','u',?)",sha256(Buffer.from(extracted)),now());
+ await runReadingCycle(20000);
+ const file=await sql.one("SELECT * FROM processing_files WHERE id='f'"),read=JSON.parse(file.extracted);
+ assert.ok(read.targetedAttempts?.length,'o worker deve executar a releitura, em vez de ignorar o alvo');
+ assert.deepEqual(read.fields.cnpj,['11.444.777/0001-61']);assert.deepEqual(read.fields.razaoSocial,previous.fields.razaoSocial);assert.equal(read.text,previous.text);assert.deepEqual(Buffer.from(file.bytes),bytes);
+ const confirmed=await sql.one("SELECT * FROM processing_field_reviews WHERE file_id='f'");assert.equal(confirmed.value,'ESCOLA EXEMPLO LTDA');assert.equal(confirmed.extraction_hash,sha256(Buffer.from(file.extracted)));
+});

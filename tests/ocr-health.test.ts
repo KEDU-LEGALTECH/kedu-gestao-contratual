@@ -1,0 +1,27 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';import {sqliteSql} from '../server/sql.js';
+import {ocrHealth,ocrOperatingMinutes,pendingOcrWork,scopedOcrHealth,recordOcrMonitor} from '../server/ocr-health.js';
+const at=(time:string)=>Date.parse('2026-12-09T'+time+'Z');
+test('monitor diferencia atraso, heartbeat sem progresso, horário, pausa e fila vazia',()=>{
+ const m={waitingSince:'2026-12-09T10:13:00Z',lastProgressAt:'2026-12-09T10:15:00Z',lastHeartbeatAt:'2026-12-09T13:00:00Z'};
+ assert.equal(ocrHealth(m,4,false,at('10:00:00'),at('13:05:00')).state,'stalled');
+ assert.equal(ocrHealth(m,4,false,at('10:00:00'),at('11:00:00')).state,'waiting');
+ assert.equal(ocrHealth(m,4,false,at('10:00:00'),at('23:00:00')).state,'scheduled');
+ assert.equal(ocrHealth(m,4,true,at('10:00:00'),at('13:05:00')).state,'paused');
+ assert.equal(ocrHealth(m,0,false,at('10:00:00'),at('13:05:00')).state,'idle');
+ assert.equal(ocrHealth({waitingSince:'2026-12-08T22:40:00Z',lastProgressAt:'2026-12-08T22:40:00Z'},4,false,0,at('10:30:00')).state,'waiting','a noite não conta como atraso de operação');
+ assert.ok(ocrOperatingMinutes(at('10:13:00'),at('12:13:00'))===120);
+});
+test('monitor considera somente versões atuais, substituições e demandas autorizadas; heartbeat não altera avanço',async()=>{
+ const db=new DatabaseSync(':memory:'),sql=sqliteSql(db);
+ db.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE demands(id TEXT PRIMARY KEY,glpi_id TEXT,stage TEXT);CREATE TABLE glpi_tickets(external_id TEXT,hash TEXT,status TEXT,mode TEXT);CREATE TABLE processing_files(demand_id TEXT,document_id TEXT,ticket_hash TEXT,extracted TEXT,bytes BLOB,bytes_size INTEGER,created TEXT);CREATE TABLE reading_jobs(demand_id TEXT,ticket_hash TEXT,state TEXT,last_error TEXT,updated INTEGER)");
+ try{
+  for(const id of ['a','b','closed']){await sql.run('INSERT INTO demands VALUES(?,?,?)',id,id,'Recebido');await sql.run('INSERT INTO glpi_tickets VALUES(?,?,?,?)',id,'hash',id==='closed'?'6':'2','real');}
+  for(const [id,hash,extracted] of [['a','hash','{"awaitingOcr":true}'],['a','hash:correction:1','{}'],['b','hash','{"incomplete":true}'],['closed','hash','{"awaitingOcr":true}']])await sql.run('INSERT INTO processing_files VALUES(?,?,?,?,?,?,?)',id,'7',hash,extracted,Buffer.from('synthetic'),0,'2026-12-09T10:00:00Z');
+  await sql.run("INSERT INTO reading_jobs VALUES('a','hash','queued','ocr-worker:targeted-fields',?)",at('10:00:00'));
+  const work=await pendingOcrWork(sql);assert.deepEqual(work.map(w=>w.kind).sort(),['file','targeted']);
+  await recordOcrMonitor(sql,'started','2026-12-09T10:15:00Z');assert.equal(JSON.parse((await sql.one("SELECT value FROM settings WHERE key='ocrMonitor:v1'")).value).lastProgressAt,undefined,'iniciar não significa avançar');await recordOcrMonitor(sql,'progress','2026-12-09T10:20:00Z');await recordOcrMonitor(sql,'heartbeat','2026-12-09T13:00:00Z');
+  const h=await scopedOcrHealth(sql,new Set(['a']),at('13:00:00'));assert.equal(h.pending,1);assert.equal(h.lastProgressAt,'2026-12-09T10:20:00Z');assert.equal(h.state,'stalled');
+  assert.equal((await scopedOcrHealth(sql,new Set(),at('13:00:00'))).pending,0);
+ }finally{db.close();}
+});

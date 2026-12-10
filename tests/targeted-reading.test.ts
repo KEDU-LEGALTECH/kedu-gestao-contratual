@@ -34,3 +34,12 @@ test('origem por página permite retentar apenas a página do campo em PDF longo
  const target=targetedReadingTargets('Contrato.pdf',r,[{field:'cnpj',status:'review',source:'Contrato.pdf'}]);
  assert.equal(target[0].page,7);
 });
+
+ test('tentativa antiga não impede o worker; indisponibilidade temporária permite retomar o mesmo alvo',()=>{
+ const target=targetedReadingTargets('Contrato.png',reading,[{field:'cnpj',status:'missing',source:'Contrato.png'}])[0];
+ const old={...reading,targetedAttempts:[{signature:'assinatura-v1',outcome:'failed'}]};
+ assert.equal(targetedReadingTargets('Contrato.png',old,[{field:'cnpj',status:'missing',source:'Contrato.png'}]).length,1);
+ const deferred=mergeTargetedReading(old,{awaitingOcr:true,transient:true,problem:'Leitor indisponível'},target);
+ assert.equal(deferred.targetedAttempts.at(-1).outcome,'deferred');assert.deepEqual(deferred.fields,old.fields);
+ assert.equal(targetedReadingTargets('Contrato.png',deferred,[{field:'cnpj',status:'missing',source:'Contrato.png'}]).length,1);
+ });

@@ -25,3 +25,9 @@ test('andamento respeita IDs filtrados, recorte vazio e permissões',async()=>{
  assert.equal((await(await fetch(base+'?ids=')).json()).total,0);
  assert.equal((await fetch(base+'?ids=d1',{headers:{'x-role':'Consulta'}})).status,403);
 });
+
+ test('monitor exige as mesmas permissões de arquivos e não expõe texto de documentos',async()=>{
+ const url=base.replace('/progress','/ocr-health');
+ assert.equal((await fetch(url,{headers:{'x-role':'Consulta'}})).status,403);
+ const response=await fetch(url);assert.equal(response.status,200);const h=await response.json();assert.equal(h.pending,0);assert.equal(h.state,'idle');assert.equal(h.files,undefined);
+ });

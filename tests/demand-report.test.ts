@@ -50,6 +50,18 @@ test("relatório de Tipo a confirmar cita cada anexo ainda não identificado e o
   const report = demandReport({ status: "Aguardando análise", comparisons: [], issues: [{ field: "contractMissing", label: "Tipo a confirmar", message: "Ainda há anexos cujo tipo precisa ser identificado." }],
     files: [{ name: "foto.jpeg", readingScope: "unknown", method: "Identificação inicial" }, { name: "CTT.pdf", readingScope: "unknown", problem: "Setting up fake worker failed" }, { name: "cartao.pdf", readingScope: "support" }] })!;
   assert.deepEqual(report.items.map(i => i.source), ["foto.jpeg", "CTT.pdf"]);
-  assert.match(report.items[0].detail, /OCR de hora em hora/);
+  assert.match(report.items[0].detail, /próximos lotes automáticos de OCR/);
   assert.match(report.items[1].detail, /problema temporário do servidor/);
 });
+
+ test('espera automática não é apresentada como confirmação humana e referência ambígua permanece decisão',()=>{
+ const job={status:'Conferência parcial',files:[{name:'Contrato.pdf',targetedOcrPending:true,targetedFields:['conta']}],comparisons:[{field:'conta',label:'Conta',status:'review',sourceDocuments:['Contrato.pdf']},{field:'remuneracao',label:'Taxa',status:'ambiguous',expected:'5% ou 7%'}]};
+ const r=demandReport(job)!;assert.equal(r.situation,'Leitura automática pendente');assert.match(r.next,/Não é necessário confirmar/);assert.match(r.items[0].action!,/Aguarde/);assert.doesNotMatch(r.items[1].action||'',/Aguarde/);
+ const exception=demandReport({...job,files:[]})!;assert.equal(exception.situation,'Conferência parcial');assert.match(exception.next,/exceções/);
+ });
+
+ test('campo com conflito e tarefa esgotada não recebem instrução de esperar OCR',()=>{
+ const report=demandReport({status:'Conferência parcial',files:[{name:'Contrato.pdf',targetedOcrPending:true,targetedFields:['conta']}],comparisons:[{field:'taxa',status:'review',reviewReason:{code:'conflicting_values'}},{field:'conta',status:'review',sourceDocuments:['Contrato.pdf']}]})!;
+ assert.doesNotMatch(report.items[0].action||'',/Aguarde/);assert.match(report.items[1].action||'',/Aguarde/);
+ const exhausted=demandReport({status:'Conferência parcial',files:[{name:'Contrato.pdf',awaitingOcr:true,automaticReadingFailed:true}],comparisons:[]})!;assert.equal(exhausted.situation,'Conferência parcial');
+ });

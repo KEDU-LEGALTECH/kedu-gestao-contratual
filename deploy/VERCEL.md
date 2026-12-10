@@ -167,3 +167,36 @@ Uma tarefa esgotada na API pode ser entregue uma vez ao leitor OCR sem gastar su
 O GitHub oferece duas oportunidades por hora (07h13 a 19h43 de Brasília), com exclusão mútua. Seus agendamentos podem atrasar ou não executar: o histórico e as pendências devem ser verificados na validação da implantação. O merge não comprova o esvaziamento da fila. Gemini continua desativado.
 
 O resumo do workflow informa a quantidade pendente antes e depois da rodada; sucesso da execução não equivale a fila zerada.
+
+
+### Releitura direcionada e monitor do OCR
+
+O worker também recebe contratos integralmente lidos com campos ainda inconclusivos,
+quando existe uma página de origem conhecida. A reserva `ocr-worker:targeted-fields`
+impede que a API sem PaddleOCR consuma essas tentativas. A releitura não recebe os
+valores esperados do GLPI: acrescenta somente evidência do original para os campos
+pendentes. Conflitos, referências ambíguas e confirmações humanas são preservados.
+As assinaturas de tentativa usam a versão 2; falhas antigas sem leitor não impedem
+a nova passagem. Falhas temporárias ficam adiadas, sem esgotar tentativas do arquivo.
+
+O preflight inclui arquivos parciais e demandas reservadas à releitura direcionada.
+No portal, o monitor de leitura aparece para perfis com acesso aos arquivos e aos
+dados bancários, limitado às demandas autorizadas. Registra execução, término e
+avanço real (páginas, campos/evidências ou conclusão de leitura) em `settings`, chave
+`ocrMonitor:v1`, sem guardar conteúdo ou credenciais nesse registro. Uma execução
+iniciada ou um heartbeat não contam como avanço.
+
+O aviso de estagnação surge após 120 minutos **de operação** sem avanço, considerando
+07h13–19h43 de Brasília todos os dias. A noite não conta nesse prazo. Fila pausada,
+fila vazia e espera fora do horário possuem mensagens distintas. Uma falha registrada
+pelo worker também gera aviso durante o período de operação. A atualização do monitor
+ocorre a cada minuto com a página visível. Se a consulta falhar, a tela informa que não
+foi possível confirmar o avanço, sem apresentar um estado saudável.
+
+Ao receber o aviso, o administrador deve conferir a última execução do workflow,
+a habilitação `KEDU_OCR_WORKER_ENABLED`, eventuais aprovações do ambiente protegido e
+as causas registradas na fila. Não apagar pendências, confirmar campos sem evidência
+ou pedir reenvio de documentos para contornar a leitura. O aviso fica no portal;
+não envia e-mail ou mensagens externas e não exige novos segredos ou migração.
+Após o merge, confirmar o deploy e acompanhar uma execução do worker para validar
+os registros de avanço em produção. Os testes locais não comprovam a redução da fila real.

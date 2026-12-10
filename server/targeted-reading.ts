@@ -4,7 +4,7 @@ import {sameRequestedValue} from './request-expectations.js';
 import {plausibleFieldValue} from './field-plausibility.js';
 import {fieldExcerpt} from './reading-guidance.js';
 type Target={page:number;fields:string[];signature:string};
-export const targetedReadingVersion=1;
+export const targetedReadingVersion=2;
 /** No guessed crop, expected value or reference text is sent to OCR. */
 export function targetedReadingTargets(name:string,reading:any,comparisons:any[],protectedFields:string[]=[],reader='ocr'):Target[]{
  if(reading.problem||reading.incomplete||reading.decorative||!/\.(pdf|png|jpe?g|webp|tiff?|bmp|gif)$/i.test(name))return [];
@@ -25,13 +25,14 @@ export function targetedReadingTargets(name:string,reading:any,comparisons:any[]
   const fields=[...keys].sort();
   const signature=createHash('sha256').update(JSON.stringify(reader==='ocr'?[targetedReadingVersion,page,fields]:[targetedReadingVersion,reader,page,fields])).digest('hex');
   return {page,fields,signature};
- }).filter(t=>!(reading.targetedAttempts||[]).some((a:any)=>a.signature===t.signature));
+ }).filter(t=>!(reading.targetedAttempts||[]).some((a:any)=>a.signature===t.signature&&a.outcome!=='deferred'));
 }
 /** Failed rereads cannot erase saved text/fields. Only pending keys may gain evidence. */
 export function mergeTargetedReading(previous:any,next:any,target:Target,at=new Date().toISOString()){
- const attempt={signature:target.signature,page:target.page,fields:target.fields,at,outcome:next.problem||next.incomplete?'failed':'completed'};
+ const deferred=next.awaitingOcr||next.transient||next.warnings?.some((w:string)=>/PaddleOCR indisponível/.test(w));
+ const attempt={signature:target.signature,page:target.page,fields:target.fields,at,outcome:deferred?'deferred':next.problem||next.incomplete?'failed':'completed'};
  const merged={...previous,targetedAttempts:[...(previous.targetedAttempts||[]),attempt]};
- if(next.problem||next.incomplete||!next.text?.trim())return merged;
+ if(deferred||next.problem||next.incomplete||!next.text?.trim())return merged;
  merged.fields={...previous.fields};merged.fieldOrigins={...previous.fieldOrigins};
  const accepted:string[]=[];
  for(const key of target.fields){
@@ -54,7 +55,7 @@ export function mergeTargetedReading(previous:any,next:any,target:Target,at=new 
   }
   accepted.push(key);
  }
- if(accepted.length)merged.targetedReadings=[...(previous.targetedReadings||[]),{page:target.page,fields:accepted,text:next.text,method:next.method,confidence:next.confidence}];
+ if(accepted.length)merged.targetedReadings=[...(previous.targetedReadings||[]),{page:target.page,fields:accepted,text:next.text,method:next.method,confidence:next.confidence,verifiedFields:next.verifiedFields,fieldConfidence:next.fieldConfidence}];
  // Original confidence, method, completion and approval flags are intentionally preserved.
  return merged;
 }
