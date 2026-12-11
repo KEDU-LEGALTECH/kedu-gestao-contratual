@@ -6,8 +6,8 @@ import {currentReadingFileSql} from './current-reading-file.js';
 type Job={demand_id:string;ticket_hash:string;attempts:number;progress:number;last_error?:string};
 const ocrOwner='ocr-worker:';
 const awaitingOcrSql=(dialect:string)=>dialect==='postgres'
- ? "(f.extracted::jsonb->'awaitingOcr'='true'::jsonb OR f.extracted::jsonb->'incomplete'='true'::jsonb)"
- : "(json_extract(f.extracted,'$.awaitingOcr')=1 OR json_extract(f.extracted,'$.incomplete')=1)";
+ ? "(f.extracted::jsonb->'awaitingOcr'='true'::jsonb OR f.extracted::jsonb->'incomplete'='true'::jsonb OR COALESCE(jsonb_array_length(f.extracted::jsonb->'pendingPages'),0)>0)"
+ : "(json_extract(f.extracted,'$.awaitingOcr')=1 OR json_extract(f.extracted,'$.incomplete')=1 OR COALESCE(json_array_length(f.extracted,'$.pendingPages'),0)>0)";
 
 /** Durable demand queue. The backend instance lease guarantees one API owner per database;
  * on PostgreSQL an advisory lock also serializes claims between processes. */

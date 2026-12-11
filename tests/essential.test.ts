@@ -192,14 +192,15 @@ test("Percentuais fora de faixa e alteração de matriz são rejeitados", async 
     400,
   );
 });
-test("Relatório respeita período e identifica conferência divergente", async () => {
+test("Relatório gerencial respeita período e não inclui demandas demonstrativas sem chamado real", async () => {
   const r = await request(
     "/reports?from=2000-01-01&to=2100-01-01",
     undefined,
     admin,
   );
   assert.equal(r.status, 200);
-  assert.ok(r.data.divergences.some((d: any) => d.id === "KD-0003"));
+  assert.ok(!r.data.divergences.some((d: any) => d.id === "KD-0003"));
+  assert.equal(r.data.management.source,"GLPI");
   const empty = await request(
     "/reports?from=2000-01-01&to=2000-01-02",
     undefined,

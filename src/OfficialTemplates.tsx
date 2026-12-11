@@ -16,6 +16,7 @@ export function OfficialTemplates({ data, can, action, api, busy }: Props) {
     [reference, setReference] = useState(""),
     [attested, setAttested] = useState(false),
     [error, setError] = useState("");
+  const [search,setSearch]=useState(""),[readiness,setReadiness]=useState("");
   useEffect(() => {
     let active=true;
     setError("");
@@ -30,7 +31,9 @@ export function OfficialTemplates({ data, can, action, api, busy }: Props) {
         <h2>Modelos oficiais adaptados do Canva</h2>
         <span className="counter">{items.length}</span>
       </div>
-      <p className="muted">
+      <div className="filter-row"><label>Buscar modelo<input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Nome, tipo ou modalidade"/></label><label>Disponibilidade<select value={readiness} onChange={e=>setReadiness(e.target.value)}><option value="">Todas as versões</option><option value="ready">Homologadas e ativas</option><option value="pending">Aguardando homologação</option><option value="inactive">Inativas</option></select></label></div>
+      <p className="muted">{items.filter(t=>t.homologated_at&&!t.inactive).length} versão(ões) homologada(s) e ativa(s) · {items.filter(t=>!t.homologated_at&&!t.inactive).length} pendente(s). “Oficial” indica a fonte, não a aprovação desta versão.</p>
+      <details><summary>Como usar e homologar os modelos</summary><p className="muted">
         Baixe o DOCX editável para abrir no Word ou importar no Google Docs (Arquivo → Abrir → Fazer upload). Os arquivos contêm campos de preenchimento; depois de editar no Docs, baixe em Microsoft Word (.docx) e envie a nova versão para conferência.
       </p>
       <p className="muted">
@@ -38,8 +41,9 @@ export function OfficialTemplates({ data, can, action, api, busy }: Props) {
         sistema preencha e confira cada campo; o texto é copiado da fonte e verificado palavra por palavra. Antes de
         gerar minutas para assinatura, o Jurídico precisa conferir uma prévia e homologar a versão exata.
       </p>
+      </details>
       {error && <p className="inline-warning">{error}</p>}
-      {items.map((t) => (
+      {items.filter(t=>(!search||[t.name,t.document_type,t.subtype,t.modality].join(" ").toLocaleLowerCase("pt-BR").includes(search.toLocaleLowerCase("pt-BR")))&&(!readiness||(readiness==="ready"?t.homologated_at&&!t.inactive:readiness==="pending"?!t.homologated_at&&!t.inactive:t.inactive))).map((t) => (
         <div className="template-row" key={t.version_id}>
           <span className="file-icon">
             <FileText />
@@ -98,14 +102,14 @@ export function OfficialTemplates({ data, can, action, api, busy }: Props) {
           </button>
         </form>
       )}
-      <h3>
+      <details><summary>Pontos para validação da equipe</summary><h3>
         <TriangleAlert size={16} aria-hidden="true" /> Pontos para validação da equipe
       </h3>
       <ul className="pending-list">
         {documentConflicts.map((c) => (
           <li key={c}>{c}</li>
         ))}
-      </ul>
+      </ul></details>
     </section>
   );
 }

@@ -30,7 +30,7 @@ export function targetedReadingTargets(name:string,reading:any,comparisons:any[]
 /** Failed rereads cannot erase saved text/fields. Only pending keys may gain evidence. */
 export function mergeTargetedReading(previous:any,next:any,target:Target,at=new Date().toISOString()){
  const deferred=next.awaitingOcr||next.transient||next.warnings?.some((w:string)=>/PaddleOCR indisponível/.test(w));
- const attempt={signature:target.signature,page:target.page,fields:target.fields,at,outcome:deferred?'deferred':next.problem||next.incomplete?'failed':'completed'};
+ const attempt={signature:target.signature,page:target.page,fields:target.fields,at,outcome:deferred?'deferred':next.problem||next.incomplete?'failed':'completed',reason:String(next.failureDetail||next.problem||(deferred?'Leitor indisponível nesta execução':next.incomplete?'Páginas ainda incompletas':!next.text?.trim()?'Página lida sem texto reconhecível':'')).slice(0,500),engine:next.ocrEngine||next.method||'não informado'};
  const merged={...previous,targetedAttempts:[...(previous.targetedAttempts||[]),attempt]};
  if(deferred||next.problem||next.incomplete||!next.text?.trim())return merged;
  merged.fields={...previous.fields};merged.fieldOrigins={...previous.fieldOrigins};

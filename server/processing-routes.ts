@@ -1,3 +1,5 @@
+import {readingSnapshot} from "./reading-recovery-policy.js";
+import {lockReading} from "./reading-write.js";
 import {scopedOcrHealth} from './ocr-health.js';
 import type { Express } from "express";
 import multer from "multer";
@@ -89,6 +91,7 @@ export function registerProcessingRoutes(app:Express,process:(did:string,userId?
  app.post('/api/demands/:id/processing/files/:file/fields/:field/confirm',async (req:any,res)=>{
   const {demand:d}=await get(req,true),body=z.object({revision:z.number().int().min(1),value:z.string().min(1).max(500),confirmed:z.literal(true)}).parse(req.body);
   await sql.transaction(async()=>{
+   if(req.params.file)await lockReading(sql,req.params.file);
    const plan=await buildProcessingPlan(d.id);
    if(!plan||plan.job.status==='Analisando'||plan.job.revision!==body.revision||plan.job.ticket_hash!==plan.ticket.hash)throw Object.assign(Error('A leitura mudou. Reabra a demanda.'),{status:409});
    const current=plan.files.find(f=>f.id===req.params.file),field=current?.fieldReviews.find(f=>f.key===req.params.field);
@@ -110,13 +113,15 @@ export function registerProcessingRoutes(app:Express,process:(did:string,userId?
   const value=normalizeValue(req.params.field,body.value);
   if(!value||!compact(value)||!compact(body.evidence).includes(compact(value)))throw Error('Transcreva o trecho do original que contém o valor informado.');
   await sql.transaction(async()=>{
+   if(req.params.file)await lockReading(sql,req.params.file);
    const plan=await buildProcessingPlan(d.id),file=await sql.one('SELECT * FROM processing_files WHERE id=? AND demand_id=?', req.params.file, d.id);
    if(!plan||plan.job.status==='Analisando'||plan.job.revision!==body.revision||!plan.files.some(f=>f.id===file?.id)||!storedSize(file))throw Object.assign(Error('O documento mudou ou está indisponível. Atualize a página.'),{status:409});
-   const reading=JSON.parse(file.extracted);
+   const reading=readingSnapshot(file.extracted);
    if(reading.incomplete||file.problem)throw Error('Conclua a leitura do arquivo antes de corrigir um campo.');
    reading.fields[req.params.field]=[value];
    const extracted=JSON.stringify(reading),hash=sha256(Buffer.from(extracted));
    await sql.run('UPDATE processing_files SET extracted=? WHERE id=?', extracted, file.id);
+   await sql.run('UPDATE processing_field_reviews SET extraction_hash=? WHERE file_id=? AND extraction_hash=?', hash,file.id,sha256(Buffer.from(file.extracted)));
    await sql.run('INSERT INTO processing_field_reviews VALUES(?,?,?,?,?,?) ON CONFLICT(file_id,field) DO UPDATE SET extraction_hash=excluded.extraction_hash,value=excluded.value,author=excluded.author,created=excluded.created', file.id, req.params.field, hash, value, req.user.id, now());
    await recordReadingGold(file.id,req.params.field,value,hash,req.user.id,body.evidence);
    await sql.run('UPDATE contract_processing SET revision=revision+1 WHERE demand_id=?', d.id);await invalidate(d.id);
@@ -168,10 +173,11 @@ export function registerProcessingRoutes(app:Express,process:(did:string,userId?
  app.post("/api/demands/:id/processing/files/:file/confirm",async (req:any,res)=>{
   const {demand:d}=await get(req,true),b=z.object({revision:z.number().int().min(1),confirmed:z.literal(true)}).parse(req.body);
   await sql.transaction(async () => {
+   if(req.params.file)await lockReading(sql,req.params.file);
    const plan=await buildProcessingPlan(d.id);
    if(!plan || plan.job.status==="Analisando" || plan.job.revision!==b.revision || plan.job.ticket_hash!==plan.ticket.hash)throw Object.assign(Error("A leitura mudou. Reabra o documento antes de confirmar."),{status:409});
    const current=plan.files.find(f=>f.id===req.params.file),file=current && await sql.one("SELECT * FROM processing_files WHERE id=? AND demand_id=?", current.id, d.id);
-   if(file && JSON.parse(file.extracted).incomplete)throw Error('A leitura está incompleta e não pode ser confirmada. Aguarde a recuperação automática das páginas pendentes; o original permanece disponível.');
+   if(file && readingSnapshot(file.extracted).incomplete)throw Error('A leitura está incompleta e não pode ser confirmada. Aguarde a recuperação automática das páginas pendentes; o original permanece disponível.');
    if(!file || file.problem || !current.needsReview || !current.text)throw Object.assign(Error("Este arquivo não está disponível para confirmação de leitura."),{status:409});
    await sql.run("INSERT INTO processing_file_reviews VALUES(?,?,?,?) ON CONFLICT(file_id) DO UPDATE SET extraction_hash=excluded.extraction_hash,author=excluded.author,created=excluded.created", file.id, sha256(Buffer.from(file.extracted)), req.user.id, now());
    for(const field of current.fieldReviews)if(field.values.length===1)await recordReadingGold(file.id,field.key,field.values[0],sha256(Buffer.from(file.extracted)),req.user.id,field.excerpt||'Leitura completa conferida pelo usuário no original.');

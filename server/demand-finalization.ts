@@ -21,9 +21,13 @@ export async function finalizeDemand(user: any, d: any, outcome: string, reason:
   const note = String(reason || "").trim().slice(0, 1000);
   if (note.length < 5) throw Error("Informe o motivo da finalização.");
   await sql.transaction(async () => {
+    const current = await sql.one("SELECT * FROM demands WHERE id=?" + (sql.dialect === "postgres" ? " FOR UPDATE" : ""), d.id);
+    if (!current || current.stage !== d.stage || ["Concluído", "Cancelado"].includes(current.stage))
+      throw Object.assign(Error("A demanda mudou ou já está encerrada. Atualize a página."), {status:409});
+    const completedAt = now();
     await sql.run("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key(d.id),
-      JSON.stringify({ previous: d.stage, outcome, reason: note, by: user.name || user.email || user.id, at: now() }));
-    await sql.run("UPDATE demands SET stage='Concluído' WHERE id=?", d.id);
+      JSON.stringify({ previous: current.stage, previousCompleted: current.completed ?? null, outcome, reason: note, by: user.name || user.email || user.id, at: completedAt }));
+    await sql.run("UPDATE demands SET stage='Concluído',completed=? WHERE id=?", completedAt, d.id);
     await auditAsync(d.id, user.id, `Demanda finalizada manualmente (${outcome}): ${note}`);
   });
 }
@@ -31,10 +35,11 @@ export async function finalizeDemand(user: any, d: any, outcome: string, reason:
 /** Undoes a manual finalization (administrators only), restoring the previous stage. */
 export async function reopenDemand(user: any, d: any) {
   permit(user, "settings");
-  const saved = await finalization(d.id);
-  if (!saved || d.stage !== "Concluído") throw Error("Só uma demanda finalizada manualmente pode ser reaberta.");
   await sql.transaction(async () => {
-    await sql.run("UPDATE demands SET stage=? WHERE id=?", saved.previous, d.id);
+    const current = await sql.one("SELECT * FROM demands WHERE id=?" + (sql.dialect === "postgres" ? " FOR UPDATE" : ""), d.id);
+    const saved = await finalization(d.id);
+    if (!saved || current?.stage !== "Concluído") throw Error("Só uma demanda finalizada manualmente pode ser reaberta.");
+    await sql.run("UPDATE demands SET stage=?,completed=? WHERE id=?", saved.previous, saved.previousCompleted ?? null, d.id);
     await sql.run("DELETE FROM settings WHERE key=?", key(d.id));
     await auditAsync(d.id, user.id, `Demanda reaberta; volta para ${saved.previous}. Finalização desfeita: ${saved.outcome}`);
   });

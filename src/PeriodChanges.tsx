@@ -12,29 +12,31 @@ const br = (day: string) => day.split("-").reverse().join("/");
 const bucketLabel = (key: string, group: string) => group === "month" ? key.split("-").reverse().join("/") : group === "week" ? "Semana de " + br(key) : br(key);
 
 /** What changed per day, week or month: GLPI movements and portal decisions, with the demands behind each number. */
-export function PeriodChanges({ open, compact = false, onMore }: { open: (id: string) => void; compact?: boolean; onMore?: () => void }) {
+export function PeriodChanges({ open, compact = false, onMore, range, filters = {} }: { range?:[string,string];filters?:Record<string,string>;open: (id: string) => void; compact?: boolean; onMore?: () => void }) {
   const [preset, setPreset] = useState(compact ? "7 dias" : "30 dias");
-  const [[from, to], setRange] = useState<[string, string]>(presets[compact ? "7 dias" : "30 dias"]());
+  const [[ownFrom, ownTo], setRange] = useState<[string, string]>(presets[compact ? "7 dias" : "30 dias"]());
+  const [from,to]=range||[ownFrom,ownTo];
+  const filterKey=JSON.stringify(filters);
   const [group, setGroup] = useState("day"), [kind, setKind] = useState(""), [shown, setShown] = useState(30);
   const [data, setData] = useState<any>(null), [error, setError] = useState("");
   useEffect(() => {
     const c = new AbortController();
-    setError("");
-    fetch(`/api/reports/changes?${new URLSearchParams({ from, to, group })}`, { signal: c.signal })
+    setError("");setData(null);
+    fetch(`/api/reports/changes?${new URLSearchParams({ from, to, group, ...filters })}`, { signal: c.signal })
       .then(async r => { const b = await r.json(); if (!r.ok) throw Error(b.error); setData(b); })
       .catch(e => { if (e.name !== "AbortError") setError(e.message); });
     return () => c.abort();
-  }, [from, to, group]);
+  }, [from, to, group, filterKey]);
   useEffect(() => setShown(30), [from, to, kind]);
   const kinds = data ? Object.keys(data.kinds).filter(k => data.totals[k]) : [];
   const events = (data?.events || []).filter((e: any) => !kind || e.kind === kind);
   const choose = (name: string) => { setPreset(name); if (presets[name]) setRange(presets[name]()); };
   return <section className="panel period-changes">
-   <div className="panel-heading"><div><h2>O que mudou</h2><p className="muted">Movimentos dos chamados no GLPI e decisões registradas no portal.</p></div>{onMore && <button type="button" className="text-button" onClick={onMore}>Ver relatórios</button>}</div>
-   <div className="period-controls">
+   <div className="panel-heading"><div><h2>Histórico observado</h2><p className="muted">Data em que o Kedu observou a mudança. A primeira importação não significa abertura do chamado nessa data.</p></div>{onMore && <button type="button" className="text-button" onClick={onMore}>Ver relatórios</button>}</div>
+   <div className="period-controls">{!range&&<>
     {[...Object.keys(presets), "Escolher datas"].map(name => <button key={name} type="button" className={preset === name ? "primary" : "secondary"} onClick={() => choose(name)}>{name}</button>)}
     {preset === "Escolher datas" && <><label>De<input type="date" value={from} max={to} onChange={e => setRange([e.target.value, to])} /></label><label>Até<input type="date" value={to} min={from} onChange={e => setRange([from, e.target.value])} /></label></>}
-    {!compact && <label>Agrupar por<select value={group} onChange={e => setGroup(e.target.value)}><option value="day">Dia</option><option value="week">Semana</option><option value="month">Mês</option></select></label>}
+    </>}{!compact && <label>Agrupar por<select value={group} onChange={e => setGroup(e.target.value)}><option value="day">Dia</option><option value="week">Semana</option><option value="month">Mês</option></select></label>}
    </div>
    {error && <p role="alert" className="inline-warning">{error}</p>}
    {!data ? <p className="muted">Carregando…</p> : <>

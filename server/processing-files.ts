@@ -1,3 +1,4 @@
+import {boundedDownload} from "./bounded-download.js";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -12,7 +13,7 @@ const external = () => sql.dialect === "postgres";
 export const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 /** SQL expressions for the stored size and first bytes, valid for both layouts. */
-export const byteSizeSql = () => external() ? "(bytes_size+length(bytes))" : "length(bytes)";
+export const byteSizeSql = () => external() ? "(COALESCE(bytes_size,0)+COALESCE(length(bytes),0))" : "length(bytes)";
 export const byteHeadSql = () => external() ? "CASE WHEN length(bytes)>0 THEN substr(bytes,1,24) ELSE bytes_head END" : "substr(bytes,1,24)";
 
 type StoredRow = { bytes?: Uint8Array | null; bytes_sha256?: string | null; bytes_size?: number | null };
@@ -74,15 +75,15 @@ export async function uploadUrl(path: string) {
   return `${config.project}/storage/v1${url}`;
 }
 /** Reads an uploaded file and deletes it: it only carries the file to one request. */
-export async function takeUpload(path: string) {
+export async function takeUpload(path: string, limit = 20 * 1024 * 1024) {
+  if(!/^uploads\/[a-f0-9]{24}\/[a-f0-9-]{36}$/.test(path))throw Error("Caminho temporário inválido.");
   const config = supabaseConfig();
   const headers = { apikey: config.key, Authorization: "Bearer " + config.key };
-  const object = `${config.project}/storage/v1/object/${config.bucket}/${path}`;
+  const object = `${config.project}/storage/v1/object/${config.bucket}`;
   const response = await fetch(`${config.project}/storage/v1/object/authenticated/${config.bucket}/${path}`, { headers, signal: AbortSignal.timeout(120000) });
   if (!response.ok) throw Object.assign(Error("Arquivo enviado não encontrado. Envie novamente."), { status: 400 });
-  const bytes = Buffer.from(await response.arrayBuffer());
-  await fetch(object, { method: "DELETE", headers, signal: AbortSignal.timeout(30000) }).catch(() => undefined);
-  return bytes;
+  try { return await boundedDownload(response,limit); }
+  finally { await fetch(object, { method: "DELETE", headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify({prefixes:[path]}),signal: AbortSignal.timeout(30000) }).catch(() => undefined); }
 }
 
 /** Vercel Functions answer at most 4.5 MB; larger files leave through a private Storage link instead. */

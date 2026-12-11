@@ -25,6 +25,8 @@ test("finalizar exige perfil, forma de resolução e motivo, e fica na auditoria
   await assert.rejects(finalizeDemand(user("jur", "Jurídico"), d, "Resolvido no GLPI", "  "), /motivo/);
   await finalizeDemand(user("jur", "Jurídico"), d, "Resolvido no GLPI", "Contrato assinado enviado pelo GLPI.");
   assert.equal(await stage(), "Concluído");
+  assert.equal((await sql.one("SELECT completed FROM demands WHERE id='d1'")).completed,(await finalization("d1")).at);
+  await assert.rejects(finalizeDemand(user("jur","Jurídico"),d,"Resolvido no GLPI","Tentativa concorrente."),/mudou|encerrada/);
   assert.equal((await finalization("d1")).previous, "Recebido");
   assert.ok(await sql.one("SELECT id FROM audit WHERE demand_id='d1' AND action LIKE 'Demanda finalizada manualmente (Resolvido no GLPI)%'"));
   await assert.rejects(finalizeDemand(user("jur", "Jurídico"), await sql.one("SELECT * FROM demands WHERE id='d1'"), "Resolvido no GLPI", "De novo."), /já está encerrada/);
@@ -36,5 +38,6 @@ test("só administrador e Jurídico reabrem, e a demanda volta para a etapa ante
   await reopenDemand(user("adm", "Administrador"), d);
   assert.equal(await stage(), "Recebido");
   assert.equal(await finalization("d1"), null);
+  assert.equal((await sql.one("SELECT completed FROM demands WHERE id='d1'")).completed,null);
   await assert.rejects(reopenDemand(user("adm", "Administrador"), await sql.one("SELECT * FROM demands WHERE id='d1'")), /finalizada manualmente/);
 });

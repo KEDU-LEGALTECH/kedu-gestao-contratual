@@ -5,7 +5,7 @@ const monitorKey='ocrMonitor:v1';
 export type OcrMonitor={waitingSince?:string;lastStartedAt?:string;lastHeartbeatAt?:string;lastFinishedAt?:string;lastProgressAt?:string;outcome?:'running'|'completed'|'paused'|'failed'};
 /** Metadata only. Originals and document text never enter the monitoring response. */
 export async function pendingOcrWork(sql:Sql){
- const pending=sql.dialect==='postgres'?"(f.extracted::jsonb->'awaitingOcr'='true'::jsonb OR f.extracted::jsonb->'incomplete'='true'::jsonb)":"(json_extract(f.extracted,'$.awaitingOcr')=1 OR json_extract(f.extracted,'$.incomplete')=1)";
+ const pending=sql.dialect==='postgres'?"(f.extracted::jsonb->'awaitingOcr'='true'::jsonb OR f.extracted::jsonb->'incomplete'='true'::jsonb OR COALESCE(jsonb_array_length(f.extracted::jsonb->'pendingPages'),0)>0)":"(json_extract(f.extracted,'$.awaitingOcr')=1 OR json_extract(f.extracted,'$.incomplete')=1 OR COALESCE(json_array_length(f.extracted,'$.pendingPages'),0)>0)";
  const size=sql.dialect==='postgres'?'(coalesce(f.bytes_size,0)+coalesce(octet_length(f.bytes),0))':'coalesce(length(f.bytes),0)';
  const open="t.mode='real' AND t.status NOT IN ('5','6') AND d.stage NOT IN ('Concluído','Cancelado','Em assinatura')";
  const files=await sql.all(`SELECT f.demand_id,f.created FROM processing_files f JOIN demands d ON d.id=f.demand_id JOIN glpi_tickets t ON t.external_id=d.glpi_id WHERE ${open} AND ${currentReadingFileSql('f','t.hash')} AND ${pending} AND ${size}>0`);
@@ -52,6 +52,6 @@ export async function scopedOcrHealth(sql:Sql,authorizedIds:Set<string>,now=Date
  const work=(await pendingOcrWork(sql)).filter(w=>authorizedIds.has(w.demand_id));
  const saved=await sql.one('SELECT value FROM settings WHERE key=?',monitorKey);
  const paused=(await sql.one('SELECT value FROM settings WHERE key=?','documentReadingPaused'))?.value==='true';
- const dates=work.map(w=>typeof w.created==='number'?w.created:Date.parse(w.created)).filter(Number.isFinite);
+ const dates=work.map(w=>typeof w.created==='number'||/^\d{12,}$/.test(String(w.created))?Number(w.created):Date.parse(w.created)).filter(Number.isFinite);
  return ocrHealth(saved?JSON.parse(saved.value):{},work.length,paused,dates.length?Math.min(...dates):now,now);
 }

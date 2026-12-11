@@ -1,3 +1,5 @@
+import {sql} from "./db.js";
+import {claimUpload} from "./upload-policy.js";
 import { createHash } from "node:crypto";
 import type { RequestHandler } from "express";
 import multer from "multer";
@@ -19,7 +21,9 @@ export function acceptStored(instance: multer.Multer, limit: number) {
         if (error || req.file || !req.body?.upload_id) return next(error);
         try {
           if (!uploadId.test(String(req.body.upload_id)) || !req.user?.id) throw Object.assign(Error("Envio inválido. Envie o arquivo novamente."), { status: 400 });
-          const buffer = await takeUpload(uploadPath(req.user.id, String(req.body.upload_id)));
+          const declared = await claimUpload(sql,req.user,String(req.body.upload_id),req.originalUrl.split("?")[0].replace(/^\/api/,""));
+          const buffer = await takeUpload(uploadPath(req.user.id, String(req.body.upload_id)),Math.min(limit,declared));
+          if(buffer.length!==declared)throw Object.assign(Error("O tamanho do arquivo não confere com o envio solicitado. Envie novamente."),{status:400});
           if (buffer.length > limit) throw new multer.MulterError("LIMIT_FILE_SIZE", field);
           req.file = {
             fieldname: field, originalname: String(req.body.upload_name || "arquivo").slice(0, 255),
