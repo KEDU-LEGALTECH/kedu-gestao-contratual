@@ -43,7 +43,7 @@ jobs:
           POSTGRES_DB: postgres
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U kedu_test"
+          --health-cmd "pg_isready -U kedu_test -d postgres"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       KEDU_TEST_PG_URL: postgres://kedu_test:kedu_test@localhost:5432/postgres

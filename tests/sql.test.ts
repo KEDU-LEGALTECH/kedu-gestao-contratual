@@ -21,6 +21,10 @@ test("tradução para PostgreSQL preserva literais e converte o dialeto do porta
   assert.equal(toPostgres(`SELECT "rowid" FROM t`), `SELECT "rowid" FROM t`);
   assert.equal(toPostgres("UPDATE t SET a=max(0,a-1),b=max(b,?) WHERE c=(SELECT max(c) FROM t)"),
     "UPDATE t SET a=greatest(0,a-1),b=greatest(b,$1) WHERE c=(SELECT max(c) FROM t)");
+  assert.equal(toPostgres("SELECT COALESCE(d.type,json_extract(t.analysis,'$.suggestion.type'),'A classificar') AS type"),
+    "SELECT COALESCE(d.type,((t.analysis)::jsonb #>> '{suggestion,type}'),'A classificar') AS type");
+  assert.equal(toPostgres("SELECT json_extract(t.analysis,'$.suggestion.type') AS picked"),
+    "SELECT ((t.analysis)::jsonb #> '{suggestion,type}') AS picked");
   assert.throws(() => toPostgres("INSERT OR REPLACE INTO t VALUES(?)"), /conflito explícito/);
 });
 
