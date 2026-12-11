@@ -1,3 +1,7 @@
+import {dispatchPendingOcr} from "./ocr-dispatch.js";
+import {glpiStatusLabel} from "../shared/glpi-ticket-meta.js";
+import {glpiReport,previousRange} from "../shared/glpi-report.js";
+import {reserveUpload} from "./upload-policy.js";
 import {isOpenDemand,demandDisplayStage} from "../shared/glpi-ticket-meta.js";
 import {demandKind,demandKinds,glpiCategoryName,countBy} from "../shared/demand-kind.js";
 import {slaSummary,slaStatus,resolutionDays} from "../shared/demand-sla.js";
@@ -222,6 +226,7 @@ app.get("/api/cron/glpi-sync", async (req, res) => {
 });
 app.get("/api/cron/reading", async (req, res) => {
   if (!cronAuthorized(req)) return res.status(401).json({ error: "Não autorizado." });
+  await dispatchPendingOcr(sql);
   // On Vercel the function stops at 300 s; the file in progress may run past the budget.
   res.json(await readCache.exit(() => runReadingCycle(Number(process.env.READING_CYCLE_SECONDS || (process.env.VERCEL ? 180 : 240)) * 1000)));
 });
@@ -242,10 +247,17 @@ app.post("/api/logout", async (req, res) => {
 // Files above a Vercel request (4.5 MB) go from the browser straight to Storage; the form then carries
 // upload_id and the route takes the file from there (server/stored-upload.ts). {direct:true}: send it normally.
 app.post("/api/uploads", async (req: any, res) => {
-  z.object({ size: z.number().int().min(1).max(20 * 1024 * 1024) }).parse(req.body);
+  const body=z.object({ size: z.number().int().min(1).max(20 * 1024 * 1024), purpose:z.string().min(1).max(300) }).parse(req.body);
   const uploadId = randomUUID();
+  await reserveUpload(sql,req.user,uploadId,body.purpose,body.size);
   const url = await uploadUrl(uploadPath(req.user.id, uploadId));
   res.json(url ? { id: uploadId, url } : { direct: true });
+});
+app.get('/api/operations/health',async(req:any,res)=>{
+ permit(req.user,'settings');
+ const saved=async(key:string)=>{const row=await sql.one('SELECT value FROM settings WHERE key=?',key);return row?JSON.parse(row.value):null;};
+ const [ocr,dispatch,backup]=await Promise.all([saved('ocrMonitor:v1'),saved('ocrDispatch:v1'),saved('backupVerified:v1')]);
+ res.setHeader('Cache-Control','no-store');res.json({ocr,dispatch,backup,dispatchReady:process.env.KEDU_OCR_DISPATCH_ENABLED==='true'&&!!process.env.KEDU_GITHUB_ACTIONS_TOKEN,backupStale:!backup||!Number.isFinite(Date.parse(backup.at))||Date.now()-Date.parse(backup.at)>36*3600000});
 });
 app.get("/api/me", (req: any, res) =>
   res.json({
@@ -278,6 +290,10 @@ function safeData(user: any, data: any) {
       delete data[f];
   return data;
 }
+app.get('/api/processing/overview',async(req:any,res)=>{
+ const rows=await sql.all('SELECT id FROM demands'+(req.user.role==='Solicitante'?' WHERE owner=?':''),...(req.user.role==='Solicitante'?[req.user.id]:[])),summaries=await processingSummaries();
+ res.setHeader('Cache-Control','no-store');res.json({demands:rows.map(d=>({id:d.id,processing:summaries.get(d.id)??null}))});
+});
 app.get("/api/bootstrap", async (req: any, res) => {
   if (runsBackground) await scheduleContractProcessing();
   const where = req.user.role === "Solicitante" ? " WHERE d.owner=?" : "";
@@ -287,7 +303,7 @@ app.get("/api/bootstrap", async (req: any, res) => {
     receivedDocumentTypesAll(),
     processingSummaries(),
     sql.all("SELECT c.demand_id,c.status,c.data_version,c.ticket_hash FROM attachment_checks c WHERE c.rowid=(SELECT MAX(x.rowid) FROM attachment_checks x WHERE x.demand_id=c.demand_id AND x.document_id=c.document_id)"),
-    sql.all(`SELECT d.*,COALESCE(s.name,json_extract(d.data,'$.razaoSocial'),'Organização a identificar') AS school,s.cnpj,COALESCE(u.name,'Não atribuído') AS owner_name,t.external_id AS glpi_ticket,t.status AS glpi_status,json_extract(t.payload,'$.priority') AS glpi_priority,t.hash AS glpi_hash FROM demands d LEFT JOIN schools s ON s.id=d.school_id LEFT JOIN users u ON u.id=d.owner LEFT JOIN glpi_tickets t ON t.external_id=d.glpi_id${where} ORDER BY d.created DESC,d.rowid`, ...(where ? [req.user.id] : [])),
+    sql.all(`SELECT d.*,COALESCE(s.name,json_extract(d.data,'$.razaoSocial'),'Organização a identificar') AS school,s.cnpj,COALESCE(u.name,'Não atribuído') AS owner_name,t.external_id AS glpi_ticket,t.status AS glpi_status,json_extract(t.payload,'$.priority') AS glpi_priority,json_extract(t.payload,'$.slaDue') AS glpi_sla_due,t.hash AS glpi_hash FROM demands d LEFT JOIN schools s ON s.id=d.school_id LEFT JOIN users u ON u.id=d.owner LEFT JOIN glpi_tickets t ON t.external_id=d.glpi_id${where} ORDER BY d.created DESC,d.rowid`, ...(where ? [req.user.id] : [])),
     organizations(req.user.role === "Solicitante" ? req.user.id : undefined),
     sql.all("SELECT demand_id,payload FROM case_details"),
     sql.all("SELECT c.*,s.name AS school FROM contract_registry c JOIN schools s ON s.id=c.school_id" +
@@ -311,10 +327,10 @@ app.get("/api/bootstrap", async (req: any, res) => {
     if (list) list.push(c); else latestChecks.set(c.demand_id, [c]);
   }
   const demands: any[] = [];
-  for (const { glpi_ticket, glpi_status, glpi_priority, glpi_hash, ...d } of demandRows) {
+  for (const { glpi_ticket, glpi_status, glpi_priority, glpi_hash, glpi_sla_due, ...d } of demandRows) {
     const checks = latestChecks.get(d.id) || [];
     const check = checks.find(c=>c.status==="divergente") || checks.find(c=>c.status==="inconclusiva") || checks[0];
-    demands.push({ ...d, receivedDocumentTypes:documentTypes.get(d.id) || [],glpiOrigin:glpi_ticket == null ? null : {status:glpi_status,priority:glpi_priority}, processing:summaries.get(d.id) ?? null,data: safeData(req.user, JSON.parse(d.data)), documentCheck: check ? {status:check.status,stale:checks.some(c=>c.data_version!==d.data_version || c.ticket_hash!==glpi_hash)} : null });
+    demands.push({ ...d, glpiSlaDue:glpi_sla_due||null,receivedDocumentTypes:documentTypes.get(d.id) || [],glpiOrigin:glpi_ticket == null ? null : {status:glpi_status,priority:glpi_priority}, processing:summaries.get(d.id) ?? null,data: safeData(req.user, JSON.parse(d.data)), documentCheck: check ? {status:check.status,stale:checks.some(c=>c.data_version!==d.data_version || c.ticket_hash!==glpi_hash)} : null });
   }
 
 
@@ -344,7 +360,7 @@ app.get("/api/bootstrap", async (req: any, res) => {
           !JSON.parse(closures.get(d.id) || "{}").glpiClosure,
       ).length,
       open: open.length,
-      overdue: open.filter((d) => d.due && d.due < localDate()).length,
+      overdue: demands.filter((d)=>d.glpiOrigin&&!['5','6'].includes(String(d.glpiOrigin.status))&&d.glpiSlaDue&&slaStatus({slaDue:d.glpiSlaDue})==="Em aberto com prazo vencido").length,
       approval: demands.filter((d) => d.stage === "Em aprovação").length,
       signature: demands.filter((d) => d.stage === "Em assinatura").length,
       completed: completed.length,
@@ -357,7 +373,7 @@ app.get("/api/bootstrap", async (req: any, res) => {
               0,
             ) / completed.length,
           )
-        : 0,
+        : null,
     },
   });
 });
@@ -1271,6 +1287,13 @@ app.post("/api/glpi/schools/import", async (req: any, res) => {
   const summary = await importGlpiSchools(req.user.id);
   res.json({ ...summary, linked: await linkPendingOrganizations(req.user.id) });
 });
+app.put('/api/organizations/classifications',async(req:any,res)=>{
+ permit(req.user,'schools');
+ const body=z.object({kind:z.enum(['Escola','Fornecedor','Outra organização']),note:z.string().trim().min(10).max(500),attested:z.literal(true),items:z.array(z.object({id:z.string().min(1).max(100),expected_version:z.number().int().min(1)})).min(1).max(50)}).parse(req.body);
+ if(new Set(body.items.map(r=>r.id)).size!==body.items.length)throw Error('Organizações repetidas na seleção.');
+ await sql.transaction(async()=>{for(const row of [...body.items].sort((a,b)=>a.id.localeCompare(b.id)))await classifyOrganization(row.id,body.kind,row.expected_version,body.note,req.user.id);});
+ res.json({updated:body.items.length});
+});
 app.put("/api/organizations/:id/classification", async (req: any, res) => {
   permit(req.user, "schools");
   const body = z.object({ kind: z.enum(["Escola", "Fornecedor", "Outra organização"]), expected_version: z.number().int().min(1), note: z.string().trim().min(10).max(500), attested: z.literal(true) }).parse(req.body);
@@ -1355,36 +1378,49 @@ export function csvCell(v: unknown) {
   if (/^[\s]*[=+@\-\t\r]/.test(s)) s = "'" + s;
   return '"' + s.replaceAll('"', '""') + '"';
 }
-async function reportRows(req: any) {
+async function reportRows(req: any, unfiltered=false) {
   const from = req.query.from
       ? z.iso.date().parse(req.query.from)
       : "2000-01-01",
     to = req.query.to ? z.iso.date().parse(req.query.to) : "2100-12-31";
   if (from > to) throw Error("O início do período deve ser anterior ao fim.");
   const rows: any[] = [], summaries = await processingSummaries();
-  for (const d of await sql.all("SELECT d.id,d.created,d.completed,d.due,d.owner,d.stage,d.type,COALESCE(s.name,json_extract(d.data,'$.razaoSocial'),'Organização a identificar') AS school,COALESCE(u.name,'Não atribuído') AS owner_name,(SELECT t.status FROM glpi_tickets t WHERE t.external_id=d.glpi_id) AS glpi_status,(SELECT json_extract(t.payload,'$.category') FROM glpi_tickets t WHERE t.external_id=d.glpi_id) AS glpi_category,(SELECT json_extract(t.payload,'$.created') FROM glpi_tickets t WHERE t.external_id=d.glpi_id) AS glpi_created,(SELECT json_extract(t.payload,'$.solved') FROM glpi_tickets t WHERE t.external_id=d.glpi_id) AS glpi_solved,(SELECT json_extract(t.payload,'$.closed') FROM glpi_tickets t WHERE t.external_id=d.glpi_id) AS glpi_closed,(SELECT json_extract(t.payload,'$.slaDue') FROM glpi_tickets t WHERE t.external_id=d.glpi_id) AS glpi_sla_due FROM demands d LEFT JOIN schools s ON s.id=d.school_id LEFT JOIN users u ON u.id=d.owner ORDER BY d.rowid")) {const glpiOrigin=d.glpi_status?{status:d.glpi_status}:null;rows.push({...d,workflow_stage:d.stage,glpiOrigin,kind:demandKind(d.type,d.glpi_category),category:d.glpi_status?glpiCategoryName(d.glpi_category):"Sem chamado no GLPI",stage:demandDisplayStage({stage:d.stage,glpiOrigin,processing:summaries.get(d.id) ?? null})});}
-  return rows.filter(
-    (d) =>
-      localDate(d.created) >= from &&
-      localDate(d.created) <= to &&
-      (!req.query.owner || d.owner === req.query.owner) &&
-      (req.user.role !== "Solicitante" || d.owner === req.user.id),
-  );
+  const query=`SELECT d.id,t.external_id AS glpi_id,d.created,d.completed,d.due,d.owner,COALESCE(d.stage,'Recebido') AS stage,
+   COALESCE(d.type,json_extract(t.analysis,'$.suggestion.type'),'A classificar') AS type,
+   COALESCE(s.name,json_extract(d.data,'$.razaoSocial'),'Organização a identificar') AS school,COALESCE(u.name,'Não atribuído') AS owner_name,
+   t.status AS glpi_status,json_extract(t.payload,'$.category') AS glpi_category,json_extract(t.payload,'$.title') AS title,
+   json_extract(t.payload,'$.created') AS glpi_created,json_extract(t.payload,'$.solved') AS glpi_solved,
+   json_extract(t.payload,'$.closed') AS glpi_closed,json_extract(t.payload,'$.slaDue') AS glpi_sla_due
+   FROM glpi_tickets t LEFT JOIN demands d ON d.id=t.demand_id LEFT JOIN schools s ON s.id=d.school_id LEFT JOIN users u ON u.id=d.owner WHERE t.mode='real' ORDER BY t.external_id`;
+  for(const d of await sql.all(query)){
+   const glpiOrigin={status:d.glpi_status};
+   rows.push({...d,workflow_stage:d.stage,glpiOrigin,kind:demandKind(d.type,d.glpi_category),category:glpiCategoryName(d.glpi_category),stage:demandDisplayStage({stage:d.stage,glpiOrigin,processing:summaries.get(d.id)??null})});
+  }
+  return rows.filter(d=>(unfiltered||!req.query.owner||d.owner===req.query.owner)&&(unfiltered||!req.query.type||d.type===req.query.type)&&(unfiltered||!req.query.category||d.category===req.query.category)&&(unfiltered||!req.query.status||d.glpi_status===req.query.status)&&(req.user.role!=='Solicitante'||d.owner===req.user.id));
 }
+function reportRange(req:any){
+ const from=req.query.from?z.iso.date().parse(req.query.from):'2000-01-01',to=req.query.to?z.iso.date().parse(req.query.to):'2100-12-31';
+ if(from>to)throw Error('O início do período deve ser anterior ao fim.');
+ return {from,to};
+}
+
 app.get("/api/reports/changes", async (req: any, res) => {
   const group = ["day", "week", "month"].includes(String(req.query.group)) ? String(req.query.group) as "day" | "week" | "month" : "day";
-  res.json(await periodChanges(req.user, String(req.query.from || ""), String(req.query.to || ""), group));
+  res.json(await periodChanges(req.user, String(req.query.from || ""), String(req.query.to || ""), group,new Set((await reportRows(req)).map(d=>d.id).filter(Boolean))));
 });
 app.get("/api/reports", async (req: any, res) => {
-  const rows = await reportRows(req),
-    completed = rows.filter((d) => d.completed),
+  const allRows=await reportRows(req),range=reportRange(req),management=glpiReport(allRows,range,undefined,!req.query.from&&!req.query.to,["day","week","month"].includes(req.query.group)?req.query.group:undefined);
+  const previous=glpiReport(allRows,previousRange(range));
+  const options=await reportRows(req,true);management.filterOptions={types:countBy(options.map(d=>d.type)),categories:countBy(options.map(d=>d.category))};
+  const rows=management.rows,
     divergences: any[] = [],
     closedPendencies: any[] = [],
     summaries = await processingSummaries();
   for (const d of rows) {
+    if(!d.id)continue;
     const processing=summaries.get(d.id) ?? null;
     if(processing && !["Concluído","Cancelado","Em assinatura"].includes(d.workflow_stage)){
-      if(["Aguardando análise","Conferência parcial","Aguardando correção"].includes(processing.status))(isOpenDemand(d)?divergences:closedPendencies).push({id:d.id,school:d.school,status:processing.status,count:processing.issues||0,glpiStage:d.stage});
+      if(["Aguardando análise","Conferência parcial","Aguardando correção"].includes(processing.status))(!['5','6'].includes(String(d.glpi_status))?divergences:closedPendencies).push({id:d.id,school:d.school,status:processing.status,count:processing.issues||0,glpiStage:d.stage});
       continue;
     }
     const doc = await latest(d.id);
@@ -1399,19 +1435,10 @@ app.get("/api/reports", async (req: any, res) => {
       });
   }
   res.json({
+    management:{...management,previous:{range:previous.range,totals:previous.totals}},
     volume: rows.length,
-    overdue: rows.filter(
-      (d) => isOpenDemand(d) && !!d.due && d.due < localDate(),
-    ).length,
-    average: completed.length
-      ? Math.round(
-          completed.reduce(
-            (s, d) =>
-              s + (Date.parse(d.completed) - Date.parse(d.created)) / 86400000,
-            0,
-          ) / completed.length,
-        )
-      : 0,
+    overdue:management.totals.overdue,
+    average:management.totals.average,
     byOwner: (await sql.all("SELECT id,name FROM users")).map((u) => ({
       name: u.name,
       count: rows.filter((d) => d.owner === u.id).length,
@@ -1423,34 +1450,38 @@ app.get("/api/reports", async (req: any, res) => {
     byKind: countBy(rows.map((d) => d.kind), demandKinds),
     byCategory: countBy(rows.map((d) => d.category)),
     byType: countBy(rows.map((d) => String(d.type))),
-    sla: slaSummary(rows.map((d) => ({ kind: d.kind, created: d.glpi_created, solved: d.glpi_solved, closed: d.glpi_closed, slaDue: d.glpi_sla_due })), demandKinds),
+    sla: management.sla,
     divergences,
     closedPendencies,
   });
 });
 app.get("/api/reports.csv", async (req: any, res) => {
   permit(req.user, "export");
-  const rows = await reportRows(req);
+  const rows = glpiReport(await reportRows(req),reportRange(req),undefined,!req.query.from&&!req.query.to).rows;
   res
     .type("text/csv; charset=utf-8")
     .attachment("relatorio-kedu.csv")
     .send(
       "\uFEFF" +
         [
-          ["Demanda", "Escola", "Etapa", "Tipo", "Natureza", "Categoria GLPI", "Prazo", "Responsável", "Aberto no GLPI", "Solucionado no GLPI", "Prazo do SLA", "SLA", "Dias até a solução"],
+          ["Chamado GLPI", "Demanda Kedu", "Organização", "Situação no Kedu", "Status GLPI", "Tipo", "Natureza", "Categoria GLPI", "Prazo", "Responsável", "Aberto no GLPI", "Solucionado no GLPI", "Fechado no GLPI", "Concluído no Kedu", "Prazo do SLA", "SLA", "Dias até a solução"],
           ...rows.map((r) => {
             const dates = { created: r.glpi_created, solved: r.glpi_solved, closed: r.glpi_closed, slaDue: r.glpi_sla_due };
             return [
-              r.id,
+              r.glpi_id,
+              r.id||"",
               r.school,
               r.stage,
+              glpiStatusLabel(r.glpi_status),
               r.type,
               r.kind,
               r.category,
               r.due,
               r.owner_name,
               r.glpi_created || "",
-              r.glpi_solved || r.glpi_closed || "",
+              r.glpi_solved || "",
+              r.glpi_closed || "",
+              r.completed || "",
               r.glpi_sla_due || "",
               slaStatus(dates),
               String(resolutionDays(dates) ?? "").replace(".", ","),

@@ -19,14 +19,68 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      DOCUMENT_VISION_ENABLED: 'false'
-      GEMINI_PAID_DATA_APPROVED: 'false'
+      DOCUMENT_VISION_ENABLED: "false"
+      GEMINI_PAID_DATA_APPROVED: "false"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: '24'
+          node-version: "24"
           cache: npm
       - run: npm ci
       - run: npm run build
       - run: npm test
+
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: kedu_test
+          POSTGRES_PASSWORD: kedu_test
+          POSTGRES_DB: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U kedu_test -d postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      KEDU_TEST_PG_URL: postgres://kedu_test:kedu_test@localhost:5432/postgres
+      DOCUMENT_VISION_ENABLED: "false"
+      GEMINI_PAID_DATA_APPROVED: "false"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run test:postgres
+
+  leitores-docling:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DOCUMENT_VISION_ENABLED: "false"
+      GEMINI_PAID_DATA_APPROVED: "false"
+      HF_HUB_OFFLINE: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: server/ocr/requirements-docling.txt
+      - run: npm ci
+      - run: python -m pip install -r server/ocr/requirements-docling.txt
+      - name: Preparar configuração apenas para fixtures locais
+        run: |
+          mkdir -p data
+          python -c 'import json,sys;from pathlib import Path;Path("data/docling-runtime.json").write_text(json.dumps({"python":sys.executable,"ready":False,"models":""}))'
+      - run: node --import tsx --test tests/docling-inventory.test.ts tests/docling-reader.test.ts

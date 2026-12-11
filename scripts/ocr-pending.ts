@@ -15,7 +15,11 @@ try {
   const n=work.length,files=work.filter(w=>w.kind==='file').length,targets=work.filter(w=>w.kind==='targeted').length;
   console.log(`Pendências de OCR: ${files} arquivo(s), ${targets} demanda(s) com releitura direcionada`);
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,`\n${process.env.KEDU_OCR_REPORT_LABEL||'Antes do processamento'}: **${files} arquivo(s) e ${targets} demanda(s) com releitura direcionada**.\nUma execução concluída não significa que toda a fila foi lida.\n`);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `pendentes=${n}\n`);
+  const state=await pg.begin('read only',async tx=>tx`SELECT key,value FROM settings WHERE key IN ('ocrMonitor:v1','documentReadingPaused')`);
+  const monitor=state.find(r=>r.key==='ocrMonitor:v1');
+  const progress=Date.parse(monitor?JSON.parse(monitor.value).lastProgressAt||'':'')||0;
+  const paused=state.find(r=>r.key==='documentReadingPaused')?.value==='true';
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `pendentes=${n}\nprogress=${progress}\npaused=${paused}\n`);
 } finally {
   await pg.end({ timeout: 5 });
 }

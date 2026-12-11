@@ -7,7 +7,7 @@ export function ProcessingProgress({demands,api,detail=false,allowed=true}:{dema
   let active=true,inFlight=false;setProgress(null);setError('');
   if(!allowed)return()=>{active=false;};
   async function refresh(){
-   if(inFlight)return;inFlight=true;
+   if(inFlight||document.visibilityState==='hidden')return;inFlight=true;
    try{const result=await api('/processing/progress?'+new URLSearchParams({ids}));if(active){setProgress(result);setError('');}}
    catch(e:any){if(active)setError(e.message||'Não foi possível consultar a fila de leitura.');}
    finally{inFlight=false;}

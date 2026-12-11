@@ -1,7 +1,7 @@
 import {isContractInstrument} from '../shared/document-heading.js';
 import {supportedReading} from './file-reading.js';
 import {templateDocument} from './comparison-profile.js';
-import {needsReadingRecovery} from './reading-recovery-policy.js';
+import {needsReadingRecovery,readingSnapshot} from './reading-recovery-policy.js';
 
 const fold=(text:string)=>text.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/[_–—-]/g,' ').replace(/\s+/g,' ').trim();
 const supportHeading=/^(?:anexo \w+ demonstrativo|demonstrativo|contraproposta|proposta(?: comercial| de antecipacao| de adiantamento)?|simulacao|planilha|relatorio|comprovante|cartao cnpj|certidao|notificacao|declaracao|procuracao|recibo|ato constitutivo|dados bancarios|registro geral|carteira de identidade|carteira nacional de habilitacao|captura de tela|boleto|fatura|nota fiscal|danfe|extrato|estatuto(?: social)?|ata de (?:assembleia|eleicao|reuniao)|requerimento de empresario|ficha cadastral|alvara|licenca|portaria|regimento escolar|historico escolar|calendario escolar|oficio|carta|comunicado|protocolo|cnd|cndt|crf|fgts|darf|das|balancete|balanco patrimonial|dre|folha de pagamento|quadro de socios|quadro societario)\b/;
@@ -38,7 +38,7 @@ type Cached={extracted:string;byteLength?:number;problem?:string;name?:string};
 const mediaName=/\.(?:ogg|oga|opus|mp3|m4a|aac|wav|amr|mp4|mov|avi|3gp|webm)$/i;
 export function contractReadingScope(name:string,file?:Cached){
  let reading:any={};
- try{reading=JSON.parse(file?.extracted||'{}')||{};}catch{}
+ try{reading=readingSnapshot(file?.extracted||'{}')||{};}catch{}
  const text=String(reading.text||'');
  // Audio and video messages are never the contract and cannot be read.
  if(mediaName.test(name))return {kind:'support' as const,needsWork:false};

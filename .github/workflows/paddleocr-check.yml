@@ -7,6 +7,11 @@ on:
         description: Executar o leitor somente no ambiente OCR autorizado
         type: boolean
         default: false
+      remaining_batches:
+        description: Lotes adicionais (0 a 3); continua somente com avanço confirmado
+        type: choice
+        options: ['3', '2', '1', '0']
+        default: '3'
   # Duas vezes por hora, das 07h13 às 19h43 de Brasília (o cron é em UTC). O GitHub atrasa ou descarta
   # agendamentos em horários cheios; com mais horários a fila é lida no mesmo dia. Fila vazia termina em segundos.
   schedule:
@@ -18,7 +23,11 @@ permissions:
 jobs:
   verificar:
     # Scheduled runs always read the queue; they are skipped while the reader is not enabled.
-    if: ${{ !(github.event_name == 'schedule' || inputs.run_worker) || vars.KEDU_OCR_WORKER_ENABLED == 'true' }}
+    if: ${{ !(github.event_name == 'schedule' || inputs.run_worker) || (vars.KEDU_OCR_WORKER_ENABLED == 'true' && github.event.repository.private == false && github.ref == 'refs/heads/migracao-supabase') }}
+    # Token efêmero, limitado a este repositório; não cria credencial na Vercel.
+    permissions:
+      contents: read
+      actions: write
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: ${{ (github.event_name == 'schedule' || inputs.run_worker) && 'kedu-ocr' || 'kedu-ocr-fixtures' }}
@@ -33,10 +42,11 @@ jobs:
       RUN_WORKER: ${{ github.event_name == 'schedule' || inputs.run_worker }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
-          cache: npm
       - run: npm ci
       - name: Conferir a fila de OCR
         id: fila
@@ -61,8 +71,6 @@ jobs:
         if: ${{ steps.fila.outputs.pendentes != '0' }}
         with:
           python-version: '3.11'
-          cache: pip
-          cache-dependency-path: server/ocr/requirements.txt
       - if: ${{ steps.fila.outputs.pendentes != '0' }}
         run: |
           sudo apt-get update
@@ -91,6 +99,7 @@ jobs:
         run: npm run worker
 
       - name: Conferir a fila após o OCR
+        id: depois
         if: ${{ env.RUN_WORKER == 'true' && steps.fila.outputs.pendentes != '0' }}
         env:
           KEDU_OCR_REPORT_LABEL: Após o processamento
@@ -102,3 +111,14 @@ jobs:
           SUPABASE_CA_CERT: ${{ secrets.SUPABASE_CA_CERT }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: node --import tsx scripts/ocr-pending.ts
+
+      - name: Continuar em lote limitado quando houver avanço
+        if: ${{ env.RUN_WORKER == 'true' && steps.depois.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OCR_BATCHES_LEFT: ${{ github.event_name == 'schedule' && '3' || inputs.remaining_batches || '0' }}
+          OCR_PENDING_AFTER: ${{ steps.depois.outputs.pendentes }}
+          OCR_PROGRESS_BEFORE: ${{ steps.fila.outputs.progress }}
+          OCR_PROGRESS_AFTER: ${{ steps.depois.outputs.progress }}
+          OCR_PAUSED: ${{ steps.depois.outputs.paused }}
+        run: node --import tsx scripts/ocr-continue.ts

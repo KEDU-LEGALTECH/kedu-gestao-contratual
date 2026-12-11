@@ -83,7 +83,7 @@ export function GlpiPage({ data, can, action, api, busy, open }: Props) {
             <strong>Sincronização automática</strong>
             <p className="muted">{!status ? statusError?'Não foi possível consultar o agendamento.':'Carregando agendamento…' : status.dailyTimes?.length ? `Todos os dias às ${status.dailyTimes.join(', ')} · Brasília` : status.intervalMinutes ? `A cada ${status.intervalMinutes} minutos` : 'Desativada — sincronize manualmente'}</p>
           </div>
-          {can("sync") && <button className="primary" disabled={busy||isSyncing} aria-busy={isSyncing} onClick={synchronize}><RefreshCw size={16} aria-hidden="true" />{isSyncing?'Sincronizando…':'Sincronizar agora'}</button>}
+          {can("sync") && <button className="primary" disabled={busy||isSyncing} aria-busy={isSyncing} onClick={synchronize}><RefreshCw size={16} aria-hidden="true" />{isSyncing?'Sincronizando…':'Sincronizar chamados'}</button>}
         </div>
         <p className="muted glpi-sync-note">Importa chamados e documentos. As informações do GLPI são preservadas.</p>
         {status?.progress?.pending > 0 && <p className="muted" role="status">Ciclo em andamento: {status.progress.processed} de {status.progress.total} chamados consultados. Faltam {status.progress.pending}; a próxima sincronização continua desse ponto.</p>}
@@ -111,7 +111,7 @@ export function GlpiPage({ data, can, action, api, busy, open }: Props) {
           {status && <p className="muted">{status.mode === 'real' ? `Endereço: ${status.url}.` : 'Dados fictícios de demonstração.'} Grupos autorizados: {status.groups.join(', ')}.</p>}
         </details>
       </section>
-      <div className="detail-grid">
+      <div className={"detail-grid"+(!ticket?" glpi-list-only":"")}>
         <section className="panel">
           <div className="panel-heading">
             <h2>{groups.find(([key])=>key===queue)?.[1]}</h2>
@@ -151,7 +151,7 @@ export function GlpiPage({ data, can, action, api, busy, open }: Props) {
             </div>
           )}
         </section>
-        <section className="panel">
+        <section className={"panel"+(!ticket?" glpi-empty-detail":"")}>
           {!ticket ? (
             <p className="empty-text">Selecione um chamado para conferir os dados e as pendências.</p>
           ) : (

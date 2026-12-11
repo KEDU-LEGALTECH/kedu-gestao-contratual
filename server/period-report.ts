@@ -3,11 +3,11 @@ import { sql } from "./db.js";
 /** What changed in a period: GLPI status movements (from the stored ticket versions) and portal
  * events (from the audit log). Dates are grouped in Brasília time by day, week or month. */
 export const changeKinds: Record<string, string> = {
-  novo: "Chamados novos",
+  novo: "Primeira importação",
   andamento_pendente: "Em andamento → Pendente",
   pendente_andamento: "Pendente → Em andamento",
-  solucionado: "Solucionados no GLPI",
-  fechado: "Fechados no GLPI",
+  solucionado: "Solução observada no GLPI",
+  fechado: "Fechamento observado no GLPI",
   reaberto: "Reabertos no GLPI",
   finalizado: "Finalizados no portal",
   divergencia: "Divergências aceitas",
@@ -34,11 +34,11 @@ function glpiKind(before: string | undefined, after: string) {
   return "";
 }
 // A solved ticket that is later closed counts once, as solved; the closing itself is not a new resolution.
-export async function periodChanges(user: any, from: string, to: string, group: Group) {
+export async function periodChanges(user: any, from: string, to: string, group: Group, allowed?:Set<string>) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) throw Error("Período inválido.");
   const demands = new Map((await sql.all("SELECT d.id,d.glpi_id,d.owner,COALESCE(s.name,'') AS school,t.title FROM demands d LEFT JOIN schools s ON s.id=d.school_id LEFT JOIN glpi_tickets t ON t.external_id=d.glpi_id")).map((d: any) => [d.id, d]));
   const byTicket = new Map([...demands.values()].filter((d: any) => d.glpi_id).map((d: any) => [String(d.glpi_id), d]));
-  const visible = (d: any) => !!d && (user.role !== "Solicitante" || d.owner === user.id);
+  const visible = (d: any) => !!d && (!allowed||allowed.has(d.id)) && (user.role !== "Solicitante" || d.owner === user.id);
   const events: any[] = [];
   const versions = await sql.all("SELECT external_id,seen,json_extract(payload,'$.status') AS status FROM glpi_ticket_versions ORDER BY external_id,seen");
   let previous: any = null;

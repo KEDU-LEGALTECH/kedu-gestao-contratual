@@ -1,3 +1,5 @@
+import {IntegrationHealth} from "./IntegrationHealth";
+import {slaStatus} from "../shared/demand-sla";
 import React, { useEffect, useState } from "react";
 
 import {
@@ -27,6 +29,7 @@ import {
 } from "lucide-react";
 import "./style.css";
 import "./theme.css";
+import "./operations.css";
 import "./simple-demand.css";
 import { ThemeToggle } from "./ThemeToggle";
 import { AttachmentCheck } from "./AttachmentCheck";
@@ -141,10 +144,10 @@ const date = (s: string) =>
     : "—";
 /** Hosted functions accept at most 4.5 MB per request: a larger file goes straight to private Storage and
  * the form carries its upload_id instead. When the server keeps files itself, it answers {direct:true}. */
-async function sendLargeFiles(form: FormData) {
+async function sendLargeFiles(form: FormData, purpose: string) {
   for (const [field, value] of [...form.entries()]) {
     if (!(value instanceof File) || value.size <= 4 * 1024 * 1024) continue;
-    const ticket = await fetch("/api/uploads", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ size: value.size }) });
+    const ticket = await fetch("/api/uploads", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ size: value.size, purpose }) });
     const target = await ticket.json();
     if (!ticket.ok) throw Error(target.error || "Não foi possível preparar o envio do arquivo.");
     if (target.direct) continue;
@@ -157,7 +160,7 @@ async function sendLargeFiles(form: FormData) {
   }
 }
 async function api(path: string, body?: any, method?: string) {
-  if (body instanceof FormData) await sendLargeFiles(body);
+  if (body instanceof FormData) await sendLargeFiles(body,path);
   const r = await fetch("/api" + path, {
     signal: ['/glpi/status','/glpi/tickets'].includes(path)||path.startsWith('/processing/progress?')?AbortSignal.timeout(20000):path==='/sync'?AbortSignal.timeout(615000):undefined,
     method: method || (body ? "POST" : "GET"),
@@ -219,14 +222,16 @@ export function App() {
     [type, setType] = useState(""),
     [deadline, setDeadline] = useState(""),
     [mobile, setMobile] = useState(false);
+  useEffect(()=>{document.querySelector("main")?.scrollTo({top:0,left:0});},[page,detail?.id]);
   const can = (p: string) => user?.permissions.includes(p);
   async function load() {
     setData(await api("/bootstrap"));
   }
   useEffect(()=>{
     if(!user || !data?.demands?.some((d:any)=>d.processing?.status==="Analisando"))return;
-    const timer=setInterval(()=>{api("/bootstrap").then(setData).catch(()=>{});},2500);
-    return()=>clearInterval(timer);
+    let active=true,inFlight=false;
+    const timer=setInterval(()=>{if(inFlight||document.visibilityState==='hidden')return;inFlight=true;api('/processing/overview').then((next:any)=>{if(active)setData((old:any)=>{const changes=new Map(next.demands.map((d:any)=>[d.id,d.processing]));return {...old,demands:old.demands.map((d:any)=>changes.has(d.id)?{...d,processing:changes.get(d.id)}:d)};});}).catch(()=>{}).finally(()=>{inFlight=false;});},7500);
+    return()=>{active=false;clearInterval(timer);};
   },[user?.id,!!data?.demands?.some((d:any)=>d.processing?.status==="Analisando")]);
   // A new search or filter starts again from the first rows.
   useEffect(() => setListLimit(30), [query, stage, page]);
@@ -503,11 +508,7 @@ export function App() {
       (!type || d.type === type) &&
       (!deadline ||
         (deadline === "overdue"
-          ? !!d.due && d.due <
-              new Intl.DateTimeFormat("en-CA", {
-                timeZone: "America/Sao_Paulo",
-              }).format(new Date()) &&
-            !["Concluído", "Cancelado"].includes(d.stage)
+          ? !!d.glpiOrigin&&!['5','6'].includes(String(d.glpiOrigin.status))&&!!d.glpiSlaDue&&slaStatus({slaDue:d.glpiSlaDue})==="Em aberto com prazo vencido"
           : d.due >=
             new Intl.DateTimeFormat("en-CA", {
               timeZone: "America/Sao_Paulo",
@@ -521,10 +522,10 @@ export function App() {
           <tr>
             <th>Escola / demanda</th>
             <th>Documento</th>
-            <th>Etapa</th>
+            <th>Conferência / acompanhamento</th>
             <th>Prioridade</th>
-            <th>Responsável</th>
-            <th>Prazo</th>
+            <th>Responsável Kedu</th>
+            <th>Prazo e origem</th>
             <th aria-label="Abrir" />
           </tr>
         </thead>
@@ -549,12 +550,12 @@ export function App() {
               </td>
               <td>
                 {d.type}
-                {!!d.receivedDocumentTypes?.length && <small><strong>Recebido: {d.receivedDocumentTypes.join(', ')}</strong></small>}
+                {!!d.receivedDocumentTypes?.length && <small><strong>Recebido: {d.receivedDocumentTypes.slice(0,2).join(', ')}{d.receivedDocumentTypes.length>2?` +${d.receivedDocumentTypes.length-2} tipo(s)`:''}</strong></small>}
                 {d.documentCheck && !d.processing && <small className={d.documentCheck.stale ? "" : d.documentCheck.status === "divergente" ? "urgent" : d.documentCheck.status === "conforme" ? "positive" : ""}>{d.documentCheck.stale ? "Análise desatualizada" : d.documentCheck.status === "divergente" ? "Erro no anexo — corrigir" : d.documentCheck.status === "conforme" ? "Valores conferidos; revisão pendente" : "Anexo exige conferência manual"}</small>}
               </td>
               <td>
                 <Badge stage={displayStage(d)} />
-                {!compact && stage && Object.hasOwn(contractStageActions,stage) && d.processing?.contractReason &&
+                {!compact && Object.hasOwn(contractStageActions,displayStage(d)) && d.processing?.contractReason &&
                   <small>{d.processing.contractReason}</small>}
               </td>
               <td><span className={"badge priority-badge priority-"+demandPriorityRank(d)}>{d.glpiOrigin?glpiPriorityLabel(d.glpiOrigin.priority):d.priority}</span></td>
@@ -570,27 +571,8 @@ export function App() {
                   {compact ? d.owner_name.split(" ")[0] : d.owner_name}
                 </span>
               </td>
-              <td
-                className={
-                  d.due && d.due <
-                    new Intl.DateTimeFormat("en-CA", {
-                      timeZone: "America/Sao_Paulo",
-                    }).format(new Date()) &&
-                  !["Concluído", "Cancelado"].includes(d.stage)
-                    ? "urgent"
-                    : ""
-                }
-              >
-                {date(d.due)}
-                <small>
-                  {d.due && d.due <
-                    new Intl.DateTimeFormat("en-CA", {
-                      timeZone: "America/Sao_Paulo",
-                    }).format(new Date()) &&
-                  !["Concluído", "Cancelado"].includes(d.stage)
-                    ? "Prazo vencido"
-                    : ""}
-                </small>
+              <td className={d.glpiOrigin&&!['5','6'].includes(String(d.glpiOrigin.status))&&d.glpiSlaDue&&slaStatus({slaDue:d.glpiSlaDue})==='Em aberto com prazo vencido'?'urgent':''}>
+                {date(d.glpiOrigin?d.glpiSlaDue:d.due)}<small>{d.glpiOrigin?'SLA do GLPI':'Prazo interno'}{d.glpiOrigin&&!['5','6'].includes(String(d.glpiOrigin.status))&&d.glpiSlaDue&&slaStatus({slaDue:d.glpiSlaDue})==='Em aberto com prazo vencido'?' · vencido':''}</small>
               </td>
               <td>
                 <button className="open-demand" aria-label={`Abrir demanda ${d.id} e conferir documentos`} title="Abrir demanda e conferir documentos" onClick={e=>{e.stopPropagation();open(d.id);}}><ChevronRight size={17} /></button>
@@ -714,7 +696,7 @@ export function App() {
         </header>
         <main>
           <OcrHealthNotice api={api} allowed={!!can("files")&&!!can("bank")}/>
-          <div className="demo-banner">
+          <div className={data.glpi?.mode === "real"?"demo-banner integration-info":"demo-banner"}>
             <span>
               <span className="demo-dot" />{" "}
               {data.glpi?.mode === "real"
@@ -1495,7 +1477,7 @@ export function App() {
                       className="primary"
                       onClick={() => setModal("escola")}
                     >
-                      <Plus size={17} /> Cadastrar escola
+                      <Plus size={17} /> Cadastrar organização
                     </button>
                   )}
                 </div>
@@ -1512,10 +1494,10 @@ export function App() {
                         "blue",
                       ],
                       [
-                        "Prazos vencidos",
+                        "SLA vencido no GLPI",
                         data.metrics.overdue,
                         TriangleAlert,
-                        "Precisam de atenção",
+                        "Chamados abertos · prazo do GLPI",
                         "red",
                       ],
                       [
@@ -1538,13 +1520,13 @@ export function App() {
                         key={title}
                         onClick={() => {
                           setPage("Demandas");
-                          setDemandQueue(title === "Demandas abertas" || title === "Prazos vencidos" ? "active" : "all");
+                          setDemandQueue(title === "Demandas abertas" ? "active" : "all");
                           setQuery("");
                           setOwner("");
                           setPriority("");
                           setType("");
                           setDeadline(
-                            title === "Prazos vencidos" ? "overdue" : "",
+                            title === "SLA vencido no GLPI" ? "overdue" : "",
                           );
                           setStage(
                             title === "Sem erros"
@@ -1979,36 +1961,13 @@ export function App() {
                       </button>
                     </section>
                     <section className="panel">
-                      <h2>Mapeamento de campos e políticas</h2>
-                      {data.settings.map((s: any) => (
-                        <form
-                          key={s.key}
-                          onSubmit={(e) =>
-                            submit(e, (b) =>
-                              api("/settings", { key: s.key, value: b.value }),
-                            )
-                          }
-                        >
-                          <label>
-                            {s.key === "glpiMapping"
-                              ? "Mapeamento GLPI (demonstrativo)"
-                              : "Encaminhamento jurídico obrigatório"}
-                            <textarea
-                              name="value"
-                              defaultValue={s.value}
-                              readOnly={!can("settings")}
-                              rows={3}
-                            />
-                          </label>
-                          {can("settings") && (
-                            <button className="secondary">
-                              Salvar configuração
-                            </button>
-                          )}
-                        </form>
-                      ))}
+                      <h2>Políticas de encaminhamento jurídico</h2>
+                      <p className="muted">Uma regra por linha. Alterar estas políticas invalida aprovações das demandas abertas e exige nova confirmação.</p>
+                      {data.settings.filter((s:any)=>s.key==='legalPolicies').map((s:any)=><form key={s.key+':'+s.value} onSubmit={e=>{e.preventDefault();const form=new FormData(e.currentTarget);const values=String(form.get('rules')||'').split('\n').map(s=>s.trim()).filter(Boolean);void action(()=>api('/settings',{key:s.key,value:JSON.stringify(values)}),'Políticas atualizadas.');}}><label>Encaminhamentos obrigatórios<textarea name="rules" rows={5} defaultValue={JSON.parse(s.value).join('\n')} readOnly={!can('settings')}/></label>{can('settings')&&<button className="secondary" disabled={busy}>Salvar políticas</button>}</form>)}
+                      <p className="muted">O mapeamento demonstrativo não configura a integração real do GLPI.</p>
                     </section>
                   </div>
+                  {can('settings')&&<IntegrationHealth api={api}/>}
                   <section className="panel">
                     <div className="panel-heading">
                       <h2>Usuários e perfis</h2>
@@ -2146,7 +2105,7 @@ export function App() {
                 {modal === "demanda"
                   ? "Nova demanda"
                   : modal === "escola"
-                    ? "Cadastrar escola"
+                    ? "Cadastrar organização"
                     : modal.startsWith("editar:")
                       ? "Editar organização"
                       : modal === "modelo"

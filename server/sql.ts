@@ -53,6 +53,9 @@ export function toPostgres(query: string) {
   if (/\bINSERT\s+OR\s+REPLACE\b/i.test(query)) throw Error("INSERT OR REPLACE precisa de conflito explícito no PostgreSQL.");
   let n = 0, ignore = false;
   const source = query
+    // Nested object paths retain JSON types in a selected alias and text inside expressions.
+    .replace(/\bjson_extract\(\s*([\w.]+)\s*,\s*'\$\.(\w+(?:\.\w+)+)'\s*\)(\s+AS\b)?/gi, (_match, column:string, path:string, alias:string|undefined) =>
+      `((${column})::jsonb ${alias?'#>':'#>>'} '{${path.split('.').join(',')}}')${alias||''}`)
     // A value selected directly keeps its JSON type (numbers stay numbers, as in SQLite).
     .replace(/\bjson_extract\(\s*([\w.]+)\s*,\s*'\$\.(\w+)'\s*\)(\s+AS\b)/gi, "(($1)::jsonb -> '$2')$3")
     .replace(/\bjson_extract\(\s*([\w.]+)\s*,\s*'\$\.(\w+)'\s*\)/gi, "(($1)::jsonb ->> '$2')")

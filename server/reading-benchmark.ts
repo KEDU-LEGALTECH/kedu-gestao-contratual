@@ -19,6 +19,7 @@ const seed=args.includes("--seed"),onlyFormat=option("--format"),limit=Number(op
 const reportPath=option("--report")||"data/reading-benchmark-last.json";
 const scannedOnly=args.includes("--scanned");
 
+if(args.includes('--production')){await import('./production-reading-benchmark.js');}else{
 const db=new DatabaseSync(process.env.DATABASE_PATH||"data/kedu.sqlite",{readOnly:true});
 const originals=db.prepare("SELECT id,name FROM processing_files WHERE length(bytes)>0 ORDER BY created,id").all() as any[];
 const priorReading=scannedOnly?db.prepare("SELECT extracted FROM processing_files WHERE id=?"):undefined;
@@ -91,3 +92,5 @@ console.log(`\nTempo total de leitura: ${(total/1000).toFixed(1)} s${seed?` · r
 writeFileSync(reportPath,JSON.stringify({created:new Date().toISOString(),stats,files:timings},null,2));
 for(const [format,s] of Object.entries(stats))console.log(`${format}: gabarito humano ${s.humanCorrect}/${s.humanFields} campos corretos (${pct(s.humanCorrect,s.humanFields)}). Sem conferência humana, a comparação mede mudanças, não precisão.`);
 db.close();
+
+}

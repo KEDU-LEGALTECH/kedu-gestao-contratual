@@ -1,7 +1,7 @@
-import {needsReadingRecovery} from './reading-recovery-policy.js';
+import {needsReadingRecovery,readingSnapshot} from './reading-recovery-policy.js';
 /** Exclusive file counts: a queued retry is not counted a second time as a failure. */
 export function fileProgress(doc:any,file:any,queue:any,active:any,targeted=false,excluded?:'support'|'superseded'|'unknown',needsWork?:boolean){
- let reading:any={};try{reading=JSON.parse(file?.extracted||'{}');}catch{}
+ let reading:any={};try{reading=readingSnapshot(file?.extracted||'{}');}catch{}
  if(excluded)return {documentId:String(doc.id),name:file?.name||doc.name||'Anexo',state:excluded==='unknown'?'unidentified':'skipped',
   detail:excluded==='unknown'?'Confira o tipo do arquivo na conversa do GLPI. A identificação inicial não confirmou um contrato.':excluded==='support'?'Anexo de apoio disponível na conversa do GLPI.':'Versão substituída, disponível na conversa do GLPI.'};
  const recovery=needsWork??needsReadingRecovery(file);

@@ -6,6 +6,7 @@ const names:Record<string,string>={Todos:"Todos",Escola:"Escolas",Fornecedor:"Fo
 const searchable=(text:string)=>text.normalize("NFD").replace(/\p{Diacritic}/gu,"").toLowerCase();
 export function Organizations({data,can,action,api,busy,onEdit,onDemands}:any) {
  const [category,setCategory]=useState("Todos"),[query,setQuery]=useState(""),[expanded,setExpanded]=useState<string|null>(null);
+ const [selected,setSelected]=useState<string[]>([]);
  const rows=data.organizations||data.schools||[];
  const filtered=rows.filter((o:any)=>{
   if(category!=="Todos" && o.organization_kind!==category)return false;
@@ -20,13 +21,14 @@ export function Organizations({data,can,action,api,busy,onEdit,onDemands}:any) {
    <div className="organization-categories" role="group" aria-label="Categoria da organização">{kinds.map(kind=><button type="button" key={kind} className={category===kind?"organization-category active":"organization-category"} aria-pressed={category===kind} onClick={()=>setCategory(kind)}>{names[kind]}<span>{kind==="Todos"?rows.length:rows.filter((o:any)=>o.organization_kind===kind).length}</span></button>)}</div>
    <p className="muted">Cadastros do GLPI entram como “Aguardando classificação”. Confira os documentos antes de definir a categoria.</p>
   </section>
+  {can('schools')&&<details className="panel"><summary>Classificar organizações selecionadas ({selected.length})</summary><p>Selecione até 50 cadastros abaixo e confira a evidência de cada um antes de aplicar a mesma categoria. Nenhum cadastro será classificado por suposição.</p><form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);const items=selected.map(id=>rows.find((o:any)=>o.id===id)).filter(Boolean).map((o:any)=>({id:o.id,expected_version:o.classification_version}));void action(async()=>{await api('/organizations/classifications',{items,kind:f.get('kind'),note:f.get('note'),attested:f.get('attested')==='on'},'PUT');setSelected([]);},'Classificação registrada para a seleção.');}}><p>{selected.map(id=>rows.find((o:any)=>o.id===id)?.name).join(' · ')||'Nenhum cadastro selecionado.'}</p><label>Categoria comum<select name="kind" required defaultValue=""><option value="">Selecione após conferir</option><option>Escola</option><option>Fornecedor</option><option>Outra organização</option></select></label><label>Referências que comprovam a categoria<textarea name="note" minLength={10} maxLength={500} required placeholder="Documentos ou chamados conferidos para esta seleção."/></label><label className="inline-checkbox"><input type="checkbox" name="attested" required/> Conferi a evidência de cada organização selecionada.</label><button className="primary" disabled={busy||!selected.length}>Aplicar categoria à seleção</button></form></details>}
   <section className="panel organization-list" aria-label="Cadastros de organizações">
    <div className="organization-list-heading"><h2>Cadastros</h2><span className="muted" role="status">{filtered.length} {filtered.length===1?"cadastro encontrado":"cadastros encontrados"}</span></div>
    {!filtered.length && <p className="organization-empty">Nenhum cadastro encontrado. Altere a busca ou a categoria selecionada.</p>}
    {filtered.map((o:any)=>{
     const count=data.demands.filter((d:any)=>d.school_id===o.id).length,pending=o.organization_kind==="Aguardando classificação",open=expanded===o.id;
     return <article key={o.id} className="organization-item">
-     <div className="organization-row"><div className="organization-identity"><h3>{o.name}</h3><p>{o.cnpj}{o.glpi_ticket && <span> · GLPI #{o.glpi_ticket}</span>}</p></div><span className={"badge "+(pending?"warn":"ok")}>{o.organization_kind}</span>
+     <div className="organization-row">{can('schools')&&o.classification_version>0&&<input type="checkbox" aria-label={'Selecionar '+o.name} checked={selected.includes(o.id)} disabled={!selected.includes(o.id)&&selected.length>=50} onChange={e=>setSelected(e.target.checked?[...selected,o.id]:selected.filter(id=>id!==o.id))}/>}<div className="organization-identity"><h3>{o.name}</h3><p>{o.cnpj}{o.glpi_ticket && <span> · GLPI #{o.glpi_ticket}</span>}</p></div><span className={"badge "+(pending?"warn":"ok")}>{o.organization_kind}</span>
       <div className="organization-actions"><button className="text-button" onClick={()=>onDemands(o)}>{count} {count===1?"demanda":"demandas"}<ChevronRight size={14}/></button>
        <button className="secondary" aria-expanded={open} aria-controls={"organization-"+o.id} onClick={()=>setExpanded(open?null:o.id)}>{open?"Fechar":pending && can("schools")?"Classificar":"Ver cadastro"}</button></div>
      </div>

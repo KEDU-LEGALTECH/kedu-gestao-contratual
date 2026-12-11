@@ -200,3 +200,138 @@ ou pedir reenvio de documentos para contornar a leitura. O aviso fica no portal;
 não envia e-mail ou mensagens externas e não exige novos segredos ou migração.
 Após o merge, confirmar o deploy e acompanhar uma execução do worker para validar
 os registros de avanço em produção. Os testes locais não comprovam a redução da fila real.
+
+
+### Acionamento de reserva do OCR
+
+O cron já existente `/api/cron/reading` também pode solicitar o workflow protegido
+`paddleocr-check.yml` quando há fila. Ativar na Vercel somente após a autorização
+LGPD do ambiente `kedu-ocr`: `KEDU_OCR_DISPATCH_ENABLED=true` e o segredo
+`KEDU_GITHUB_ACTIONS_TOKEN`. Use token de acesso refinado restrito ao repositório
+KEDU-LEGALTECH/kedu-gestao-contratual com Actions: leitura e escrita, expiração e
+responsável definidos. Não usar token pessoal amplo nem expor o valor no navegador.
+O token não dá acesso ao GLPI; só aciona o workflow já autorizado. Este consulta
+as credenciais existentes no ambiente protegido. O botão de sincronização GLPI
+não substitui esse leitor.
+
+O acionamento verifica execuções ativas, pausa administrativa, janela de operação
+e intervalo mínimo de 20 minutos, com reserva compartilhada no banco. A concorrência
+do workflow permanece habilitada. Sem segredo/ativação, o agendamento anterior continua;
+o portal não informa que o acionamento de reserva está ativo. O diagnóstico em
+`ocrDispatch:v1` guarda somente estado, horário e identificador da execução.
+
+### Limites de envios
+
+URLs temporárias exigem a permissão da rota de destino e reserva de tamanho:
+Até 200 MiB de capacidade reservada por usuário/hora, compartilhada entre instâncias. Como a URL do Storage não vincula o tamanho declarado, cada emissão reserva 20 MiB de capacidade (até 10 URLs por hora), mesmo para um arquivo menor. A reserva
+expira em 30 minutos e é consumida uma única vez. O servidor interrompe downloads
+acima do tamanho declarado ou do limite da rota, inclusive sem Content-Length.
+O limite do bucket privado `kedu-documentos` foi verificado e ajustado para **20 MiB** em 11/12/2026; em uma recuperação ou novo ambiente, configurar o mesmo limite no Supabase Storage;
+a URL de upload do Storage não vincula, por si só, o tamanho declarado. Este limite
+precisa ser aplicado no bucket para impedir armazenamento temporário excessivo.
+Não tornar o bucket público e não excluir originais para reduzir a fila.
+
+
+### Recuperação completa
+
+`backup-banco.yml` passa a publicar um `.tar.gpg` contendo `database.dump`,
+`manifest.json` e os objetos por SHA-256. O dump e as contagens do manifesto usam
+um mesmo snapshot PostgreSQL. Cópias temporárias `uploads/` não são originais e
+não entram. Cada objeto é verificado por tamanho e hash; referências do banco não
+podem apontar para um objeto ausente. O runner restaura o dump em um PostgreSQL 17
+local descartável e confere tabelas, referências e arquivos antes da criptografia.
+O banco de produção nunca é o destino de restauração. A retenção do artefato é de
+14 dias como artefato criptografado no repositório público; a empresa deve manter a senha separada e cópia
+criptografada segundo sua política de retenção.
+
+Para recuperar, baixar o artefato criptografado autorizado, descriptografar em ambiente
+controlado com GPG e extrair em diretório vazio. Restaurar `database.dump` em um
+banco isolado usando `pg_restore --exit-on-error --no-owner --no-privileges`,
+validar as contagens do manifesto e enviar `objects/<hash>` ao bucket **privado**
+no caminho `manifest.objects[].path`, verificando SHA-256 e tamanho antes de cada
+envio. Somente após validação e autorização de troca do ambiente, configurar o
+portal para o projeto recuperado. Não apontar o teste para a produção, não executar
+`clean` no banco real e não tornar documentos públicos. O código preparado não
+comprova que o novo backup de produção já executou: conferir a primeira execução
+após o merge e baixar/testar o artefato com o responsável pela recuperação.
+
+
+### Medir a leitura no banco de produção sem escrever nele
+
+`npm run reading:benchmark -- --production --limit 20` consulta diretamente o
+Supabase em transação somente leitura e lê os originais do Storage; não importa o
+runtime de banco nem aplica migrações. Configure explicitamente `KEDU_PG_SCHEMA`,
+`SUPABASE_URL`, `SUPABASE_DATABASE_URL`, certificado e chave privada do Storage no
+ambiente local autorizado. O `.env` antigo com SQLite não mede produção. O comando
+não liga Gemini nem serviços pagos e nunca usa os valores esperados do GLPI como
+gabarito. A amostra só inclui campos com evidência e autoria em `reading_gold_fields`;
+referências conflitantes são excluídas e contadas. Relatório local ignorado pelo Git,
+sem nomes, valores contratuais nem senhas. Sem gabarito, precisão é `null`, não 100%.
+
+A primeira calibração por formato e por campo depende de conferência atribuída a
+pessoas autorizadas, feita sobre o original. Não registrar automaticamente como
+humana uma conclusão do leitor. A validação amostral calibra a automação; não implica
+pedir conferência manual de todo documento a cada processamento. Homologação jurídica
+continua por versão/hash, sem ser substituída por coincidência de dados com o GLPI.
+
+
+### Validação das correções operacionais de dezembro
+
+A reserva de OCR tem prioridade sobre arquivos digitais da mesma demanda. A API
+não pode remover essa reserva nem consumir as tentativas do worker por causa de
+outro anexo ainda em identificação. Trabalhos esgotados pela API são encaminhados
+uma vez ao leitor disponível, mantendo limites e preservação das observações.
+Uma lista explícita de páginas pendentes prevalece sobre uma flag legada de leitura
+completa; não se apagam essas páginas para reduzir a fila. A efetividade da mudança
+na fila real deve ser conferida após o deploy da branch migracao-supabase.
+
+O painel de saúde só informa backup comprovado depois de o workflow restaurar o
+banco, conferir anexos e publicar o artefato criptografado. Ausência de registro
+é apresentada como pendência, não como saúde confirmada.
+
+
+### OCR sem acionamento adicional na Vercel
+
+O caminho preferido para avançar a fila é o próprio `paddleocr-check.yml`, no
+runner padrão `ubuntu-24.04` do repositório **público** KEDU-LEGALTECH/kedu-gestao-contratual.
+O GitHub não cobra computação desse runner em repositório público. O workflow de
+OCR não publica artefatos nem cria caches de npm/pip. Os documentos continuam no
+bucket privado; visibilidade pública do código não autoriza publicar documentos,
+segredos, extratos de leitura ou logs com dados contratuais.
+
+Ao executar manualmente, selecionar `migracao-supabase`, `run_worker=true` e até
+`remaining_batches=3`. Um lote usa o orçamento existente de dez minutos de leitura;
+se terminar com pendências e avanço confirmado pelo monitor, poderá solicitar o
+próximo lote com contador decrescente. São no máximo quatro lotes por disparo
+(inicial + três continuações), cada job limitado a 25 minutos incluindo preparação.
+O agendamento também começa com três continuações. O worker continua serializado
+pela mesma trava de concorrência e pela fila durável. Outro lote já em execução ou
+aguardando, pausa administrativa, ausência de avanço, fila vazia ou fim da janela
+07h13–19h43 de Brasília impedem a continuação. O próximo agendamento ou disparo
+manual pode tentar novamente; a fila nunca é apagada para simular avanço.
+
+A continuação usa o `GITHUB_TOKEN` temporário do próprio job, com `actions: write`
+e `contents: read`, somente neste repositório. Não criar token pessoal nem cadastrar
+credencial na Vercel para esse caminho. O checkout não mantém a credencial Git.
+Antes de solicitar outra execução, confirma que o repositório ainda é público;
+se ficar privado, a continuação é bloqueada. Leituras reais automáticas e manuais
+neste workflow também ficam restritas à branch de produção e ao repositório público.
+O teste de fixtures continua disponível sem usar dados de produção.
+
+Manter `KEDU_OCR_DISPATCH_ENABLED` ausente ou `false` na Vercel. A reserva pela
+Vercel permanece desligada. Não mudar plano, orçamento ou limite compartilhado da
+Vercel, GitHub ou Supabase. Em 11/12/2026 foram verificados o orçamento Actions de
+US$ 0 para excedentes e o Spend Cap do Supabase já ativados; não foram modificados.
+O OCR acessa diretamente o Supabase e consome a franquia de consultas/transferência
+já contratada. O Spend Cap protege os itens cobertos, mas não elimina assinatura,
+computação ou adicionais existentes. Se a franquia acabar, preservar a fila e
+aguardar a renovação; não desligar o teto nem contratar capacidade automaticamente.
+O funcionamento do restante da equipe não é controlado por este workflow.
+
+Referências de cobrança: https://docs.github.com/en/actions/concepts/billing-and-usage
+ e https://supabase.com/docs/guides/platform/cost-control.
+
+A branch de revisão `codex/finalizacao-relatorios-operacao` tem deploy automático
+desabilitado em `vercel.json`, evitando outro build de preview para estes ajustes.
+Essa exceção só vale para essa branch do Kedu; `migracao-supabase` continua com
+publicação automática após o merge autorizado.

@@ -1,3 +1,4 @@
+import {writeAutomaticReading} from "./reading-write.js";
 import {recordOcrMonitor} from './ocr-health.js';
 import {qualifiedCompanyName} from './qualification-reading.js';
 import {readingDoubt} from "./reading-doubt.js";
@@ -30,7 +31,7 @@ import {demandArea} from '../shared/demand-report.js';
 import {missingFieldEvidence} from './document-evidence.js';
 import {validateReadings} from './reading-validation.js';
 import {ReadingJobQueue} from './reading-job-queue.js';
-import {preservePreviousReading,needsDeferredOcr,preservedOcrReading} from './reading-recovery-policy.js';
+import {preservePreviousReading,needsDeferredOcr,preservedOcrReading,readingSnapshot} from './reading-recovery-policy.js';
 import {identityEvidence} from './identity-evidence.js';
 import {withDocumentAddress,hasDigitalField,qualifiedNameNeedsReview,digitalFieldOrigin,headerTradeName,legalFormReferenceNeedsReview,referenceTradeNameNeedsReview} from './comparison-evidence.js';
 import {recoverTextFields,labelledLocationExcerpt} from './text-recovery.js';
@@ -79,7 +80,7 @@ export async function receivedDocumentTypes(did:string) {
  const {ticket}=await processingSource(did);if(!ticket)return [];
  const files=await filesFor(did,ticket.hash);
  const docs=JSON.parse(ticket.payload).documents||[];
- return [...new Set<string>(docs.map((doc:any)=>{const file=files.find(f=>f.document_id===String(doc.id));return receivedDocumentKind(file?.name||doc.name,file?JSON.parse(file.extracted).text||'':'');}))];
+ return [...new Set<string>(docs.map((doc:any)=>{const file=files.find(f=>f.document_id===String(doc.id));return receivedDocumentKind(file?.name||doc.name,file?readingSnapshot(file.extracted).text||'':'');}))];
 }
 export const processingStates=["Analisando","Aguardando análise","Conferência parcial","Aguardando correção","Sem erros"];
 type Issue={field:string;label:string;message:string;found?:string;expected?:string;source?:string;missingReason?:string};
@@ -102,7 +103,7 @@ async function fingerprint(did:string) {
  ]);
  // Change this tag whenever a conferência rule changes: every open demand is then recalculated
  // by the next reading cycle, without anyone opening it.
- return sha256(Buffer.from(JSON.stringify(['v58-targeted-worker-evidence',resolutions,d,templates,contracts,signed,confirmed])));
+ return sha256(Buffer.from(JSON.stringify(['v59-protected-reading-writes',resolutions,d,templates,contracts,signed,confirmed])));
 }
 export async function processingSource(did:string) {
  const demand=await sql.one("SELECT * FROM demands WHERE id=?", did);
@@ -196,7 +197,7 @@ export async function buildProcessingPlan(did:string) {
  const fieldReview=(fileId:string,field:string,hash?:string)=>{const row=fieldReviews.get(fileId+'\u0000'+field);return row&&(hash===undefined||row.extraction_hash===hash)?row:undefined;};
  const currentFiles=allFiles.filter(f=>!superseded.has(f.document_id));
  const files=currentFiles.filter(f=>{
-  const reading=JSON.parse(f.extracted);
+  const reading=readingSnapshot(f.extracted);
   return !f.problem&&!reading.triageOnly&&isFilledContract(reading.text||'',f.name);
  });
  const contractIds=new Set(files.map(f=>f.id));
@@ -204,7 +205,7 @@ export async function buildProcessingPlan(did:string) {
  const cachedByDocument=new Map(currentFiles.map(f=>[f.document_id,f]));
  const unavailable=currentDocuments.filter((doc:any)=>{
   const file=cachedByDocument.get(String(doc.id));
-  return !file||file.problem||!JSON.parse(file.extracted).text?.trim();
+  return !file||file.problem||!readingSnapshot(file.extracted).text?.trim();
  });
  const pendingContracts=unavailable.filter((doc:any)=>contractReadingScope(doc.name||'',cachedByDocument.get(String(doc.id))).kind==='contract');
  const unidentified=currentDocuments.filter((doc:any)=>{
@@ -218,7 +219,7 @@ export async function buildProcessingPlan(did:string) {
  const expectedPartyName=request.razaoSocial?.length===1?request.razaoSocial[0]:request.nomeFantasia?.length===1?request.nomeFantasia[0]:undefined;
  const extractedByFile=new Map<string,any>();
  for(const f of files) {
-  const saved=JSON.parse(f.extracted);
+  const saved=readingSnapshot(f.extracted);
   const savedFields={...saved.fields};
   if(savedFields.razaoSocial)savedFields.razaoSocial=savedFields.razaoSocial.map(qualifiedCompanyName).filter(Boolean);
   const fields={...savedFields,...recoverTextFields(saved.text||'',savedFields)};
@@ -305,7 +306,7 @@ export async function buildProcessingPlan(did:string) {
  }
  if(!values.modalidade){const named=["Garantia Completa","Garantia Conjunta","Garantia Prevista"].filter(x=>norm(htmlToText(raw.content).join(" ")+" "+raw.title).includes(norm(x)));if(named.length===1){values.modalidade=named[0];origins.modalidade="Modalidade explicitamente citada no chamado GLPI";}}
  const comparable=new Set(editableKeys.filter(key=>!["motivo","matriz"].includes(key)));
- const profileFiles=files.map(f=>{const e=extractedByFile.get(f.id)||JSON.parse(f.extracted);return {name:f.name,text:e.text||'',problem:f.problem,incomplete:!!e.incomplete,method:e.method};});
+ const profileFiles=files.map(f=>{const e=extractedByFile.get(f.id)||readingSnapshot(f.extracted);return {name:f.name,text:e.text||'',problem:f.problem,incomplete:!!e.incomplete,method:e.method};});
  const comparisons:any[]=Object.entries(request).filter(([key])=>files.length&&comparable.has(key)).map(([key,expected])=>{
   const located=distinctRequestedValues(key,(candidates[key]||[]).map(c=>c.value));
   // No extractor captured the field, but the exact requested value is printed in an attachment.
@@ -334,7 +335,7 @@ export async function buildProcessingPlan(did:string) {
   // Several values where one equals the request (branches, partners, witnesses) need a check, not a correction.
   const partlyMatches=!matches && expected.length===1 && found.length>1 && found.some(v=>sameRequestedValue(key,v,expected[0]));
   const previousVersion=!found.length&&pendingContracts.some((doc:any)=>!cachedByDocument.has(String(doc.id))&&storedDocuments.has(String(doc.id)));
-  const visuallyAbsent=!found.length&&files.length>0&&files.every(f=>!f.problem&&assistedVisualAbsence(extractedByFile.get(f.id)||JSON.parse(f.extracted),key));
+  const visuallyAbsent=!found.length&&files.length>0&&files.every(f=>!f.problem&&assistedVisualAbsence(extractedByFile.get(f.id)||readingSnapshot(f.extracted),key));
   const fieldEvidence={reason:'not_located',message:'O campo não foi localizado no contrato. Confira o trecho correspondente no original.',expectedDocument:'Contrato',sourceDocuments:files.map(f=>f.name)};
   // Shows where the value is printed so a person can check it; the field stays pending.
   const valueSource=!found.length&&expected.length===1?attachmentWithValue(key,expected[0],files):undefined;
@@ -346,7 +347,7 @@ export async function buildProcessingPlan(did:string) {
   // attachment supplies the same value but has lower reading confidence.
   const trustedReading=found.length===1&&(candidates[key]||[]).some(c=>{
    const file=files.find(f=>f.id===c.fileId)!;
-   const reading=extractedByFile.get(c.fileId)||JSON.parse(file.extracted),role='document';
+   const reading=extractedByFile.get(c.fileId)||readingSnapshot(file.extracted),role='document';
    if(file.problem)return false;
    if(issues.some(i=>i.field.startsWith('review:')&&i.field.endsWith(c.fileId)&&!['review:'+c.fileId,'review:partial:'+c.fileId].includes(i.field)))return false;
    if(hasDigitalField(reading,key,c.value))return true;
@@ -367,7 +368,7 @@ export async function buildProcessingPlan(did:string) {
    // Structural, partial and legal reviews remain independent of OCR certainty.
    if(pending.some(i=>i.field!=='review:'+c.fileId))return true;
    const file=files.find(f=>f.id===c.fileId)!;
-   const reading=extractedByFile.get(c.fileId)||JSON.parse(file.extracted),role='document';
+   const reading=extractedByFile.get(c.fileId)||readingSnapshot(file.extracted),role='document';
    const confirmed=fieldReview(file.id,key,sha256(Buffer.from(file.extracted)));
    if(!reading.incomplete&&confirmed&&sameRequestedValue(key,confirmed.value,c.value))return false;
    return !automaticReadingCheck({...reading,fields:{[key]:[c.value]}},role,request);
@@ -388,7 +389,7 @@ export async function buildProcessingPlan(did:string) {
  // completely read file pending after every requested field it supplies has independent proof.
  for(const f of files){
   const index=issues.findIndex(i=>i.field==='review:'+f.id);if(index<0||f.problem)continue;
-  const e=extractedByFile.get(f.id)||JSON.parse(f.extracted);
+  const e=extractedByFile.get(f.id)||readingSnapshot(f.extracted);
   // Unrequested calculations do not invalidate an identity read from literal
   // workbook cells. Financial/calculated fields never qualify for this rule.
   const literalRelated=comparisons.filter(c=>request[c.field]?.length&&(candidates[c.field]||[]).some(v=>v.fileId===f.id));
@@ -410,7 +411,7 @@ export async function buildProcessingPlan(did:string) {
  // Supporting receipts have their own alerts: never replace contract values, evidence or status.
  for(const f of currentFiles){
   if(contractIds.has(f.id)||f.problem)continue;
-  const reading=JSON.parse(f.extracted);
+  const reading=readingSnapshot(f.extracted);
   if(reading.triageOnly||reading.awaitingOcr||!isBankDocument(f.name,reading.text||''))continue;
   for(const key of ['banco','agencia','conta','titularConta','documentoTitular','pix']){
    const expected=request[key];
@@ -431,7 +432,7 @@ export async function buildProcessingPlan(did:string) {
   Object.assign(c,{status:'accepted',readingPending:false,acceptance:{note:accepted.note,author:accepted.author_name||accepted.author,created:accepted.created}});
   for(let i=issues.length-1;i>=0;i--)if(issues[i].field===c.field)issues.splice(i,1);
  }
- const validationFindings=validateReadings(files.filter(f=>!f.problem).map(f=>{const scoped=extractedByFile.get(f.id)||scopePartyReading(JSON.parse(f.extracted),expectedPartyCnpj,expectedPartyName).reading;const fields=scoped.fields as Record<string,string[]>;return {name:f.name,fields:Object.fromEntries(Object.entries(fields).map(([key,vs])=>[key,vs.filter(v=>plausibleFieldValue(key,v))]))};}));
+ const validationFindings=validateReadings(files.filter(f=>!f.problem).map(f=>{const scoped=extractedByFile.get(f.id)||scopePartyReading(readingSnapshot(f.extracted),expectedPartyCnpj,expectedPartyName).reading;const fields=scoped.fields as Record<string,string[]>;return {name:f.name,fields:Object.fromEntries(Object.entries(fields).map(([key,vs])=>[key,vs.filter(v=>plausibleFieldValue(key,v))]))};}));
  for(const finding of validationFindings){
   const resolved=resolutions.find(r=>r.kind==='validation'&&r.field===finding.field&&r.signature===resolutionSignature(finding.field,finding.found));
   if(resolved){finding.resolution={note:resolved.note,created:resolved.created};continue;}
@@ -440,7 +441,7 @@ export async function buildProcessingPlan(did:string) {
  if(!values.duracaoMeses && values.inicio && values.fim)try{const months=wholeMonths(values.inicio,values.fim);if(months!==null && months>0){values.duracaoMeses=String(months);origins.duracaoMeses="Calculado a partir das datas exatas de início e fim";}}catch{}
  if(!d.school_id)add("organization","Identifique e cadastre a organização correta antes de gerar o contrato.");
  else {const school=await sql.one("SELECT cnpj FROM schools WHERE id=?", d.school_id);if(values.cnpj && school?.cnpj.replace(/\D/g,"")!==values.cnpj.replace(/\D/g,""))add("cnpj","O CNPJ informado difere da organização vinculada à demanda.",{found:values.cnpj,expected:school?.cnpj});}
- const documentTypes=[...new Set(files.filter(f=>!f.problem).map(f=>identifyDocumentHeading(f.name,JSON.parse(f.extracted).text||"").type).filter(t=>t && t!=="Contrato"))];
+ const documentTypes=[...new Set(files.filter(f=>!f.problem).map(f=>identifyDocumentHeading(f.name,readingSnapshot(f.extracted).text||"").type).filter(t=>t && t!=="Contrato"))];
  const type=analysis.suggestion.type || (d.type!=="A classificar"?d.type:documentTypes.length===1?documentTypes[0]:"");
  const subtype=analysis.suggestion.subtype || (await details(d)).subtype || "";
  const templates=(await listOfficial()).filter(t=>!t.inactive && (!type || t.document_type===type) && (t.document_type!=="Aditivo" || !subtype || t.subtype===subtype));
@@ -490,7 +491,7 @@ export async function buildProcessingPlan(did:string) {
  // What the GLPI asks for, shown in the comparison table even before a filled contract exists.
  const requested=Object.entries(request).filter(([key,expected])=>comparable.has(key)&&expected.length).map(([key,expected])=>({field:key,label:inputLabels[key]||key,expected:expected.join('; ')}));
  return {requested,demand:d,ticket,job,values,origins,supportWarnings,issues:issues.map(issue=>({...issue,pendingReason:pendingReason({...issue,...comparisons.find(c=>c.field===issue.field)})})),comparisons,validationFindings,typeIdentification,template,templates,version,sequence,matrix,derived,generated,type:actualType,subtype:actualSubtype,
-  files:allFiles.map(f=>{const saved=JSON.parse(f.extracted);const savedFields={...saved.fields};if(savedFields.razaoSocial)savedFields.razaoSocial=savedFields.razaoSocial.map(qualifiedCompanyName).filter(Boolean);const fields={...savedFields,...recoverTextFields(saved.text||'',savedFields)};const enriched={...saved,fields:Object.fromEntries(Object.entries(fields).map(([key,vs])=>[key,(vs as string[]).map(v=>normalizeValue(key,v)).filter(Boolean)]))};const scope=scopePartyReading(enriched,expectedPartyCnpj,expectedPartyName),e=extractedByFile.get(f.id)||scope.reading;return {
+  files:allFiles.map(f=>{const saved=readingSnapshot(f.extracted);const savedFields={...saved.fields};if(savedFields.razaoSocial)savedFields.razaoSocial=savedFields.razaoSocial.map(qualifiedCompanyName).filter(Boolean);const fields={...savedFields,...recoverTextFields(saved.text||'',savedFields)};const enriched={...saved,fields:Object.fromEntries(Object.entries(fields).map(([key,vs])=>[key,(vs as string[]).map(v=>normalizeValue(key,v)).filter(Boolean)]))};const scope=scopePartyReading(enriched,expectedPartyCnpj,expectedPartyName),e=extractedByFile.get(f.id)||scope.reading;return {
    parties:scope.parties,selectedParty:scope.selected,vision:e.vision,
    guidance:readingGuidance(e,attachmentRole(f.name,e.text||'')),changes:proposedChanges(e.text||''),
    fieldReviews:contractIds.has(f.id)?[...new Set([...Object.keys(candidates).filter(key=>candidates[key].some(c=>c.fileId===f.id)),...Object.keys(request).filter(key=>missingFieldEvidence(key,[{name:f.name,text:e.text||''}]).reason!=='not_sent')])].map(key=>{
@@ -516,7 +517,9 @@ export async function saveProcessingResult(did:string) {
  const previous=await sql.one('SELECT result FROM contract_processing WHERE demand_id=?', did);
  const queueState=(await sql.one('SELECT state FROM reading_jobs WHERE demand_id=? AND ticket_hash=?',did,plan.ticket.hash))?.state;
  const targets=new Map((await targetedRecovery(did,plan.ticket.hash,plan.comparisons)).map(({file,targets})=>[file.id,targets.flatMap(t=>t.fields)]));
- const result={requested:plan.requested,values:plan.values,origins:plan.origins,supportWarnings:plan.supportWarnings,issues:plan.issues,comparisons:plan.comparisons.map(row=>({...row,evidence:row.evidence||comparisonSources(row,plan.files)})),validationFindings:plan.validationFindings,typeIdentification:plan.typeIdentification,template:plan.template,templates:plan.templates,files:plan.files.map(f=>({...f,targetedOcrPending:targets.has(f.id)&&queueState!=='exhausted',automaticReadingFailed:queueState==='exhausted'&&(targets.has(f.id)||f.awaitingOcr||f.incomplete),targetedFields:targets.get(f.id)||[]})),type:plan.type,subtype:plan.subtype,fingerprint:await fingerprint(did)};
+ const failureSaved=await sql.one('SELECT value FROM settings WHERE key=?','readingFailure:'+did);
+ const failure=failureSaved?JSON.parse(failureSaved.value):null;
+ const result={automaticReadingFailure:failure?.ticketHash===plan.ticket.hash?failure.reason:null,requested:plan.requested,values:plan.values,origins:plan.origins,supportWarnings:plan.supportWarnings,issues:plan.issues,comparisons:plan.comparisons.map(row=>({...row,evidence:row.evidence||comparisonSources(row,plan.files)})),validationFindings:plan.validationFindings,typeIdentification:plan.typeIdentification,template:plan.template,templates:plan.templates,files:plan.files.map(f=>({...f,targetedOcrPending:targets.has(f.id)&&queueState!=='exhausted',automaticReadingFailed:queueState==='exhausted'&&(targets.has(f.id)||f.awaitingOcr||f.incomplete),targetedFields:targets.get(f.id)||[]})),type:plan.type,subtype:plan.subtype,fingerprint:await fingerprint(did)};
  const hasReadableDocument=plan.files.some(file=>file.contractForComparison&&file.available);
  const status=processingStatus(plan.issues,plan.comparisons,hasReadableDocument);
  // The area is kept with the result; a change is audited so reports can show movements per period.
@@ -565,7 +568,7 @@ export async function processContract(did:string,userId:string|null=null,downloa
     // A changed ticket can retain the exact same attachment. Verify current GLPI bytes before reuse.
     if(previous&&!previous.problem&&storedHash(previous)===sha256(file.bytes)&&!contractReadingScope(file.name,{byteLength:file.bytes.length,extracted:previous.extracted}).needsWork){extracted=JSON.parse(previous.extracted);reusedFrom=previous.id;}
     // An inconclusive identification is followed by a full reading, never by the same identification again.
-    else if(scope.kind==='contract'||(!!cached&&JSON.parse(cached.extracted).triageOnly===true))extracted={...await readProcessingFile(file.bytes,file.name,undefined,false,readingOptions),contractIdentified:!!cached&&JSON.parse(cached.extracted).contractIdentified===true};
+    else if(scope.kind==='contract'||(!!cached&&readingSnapshot(cached.extracted).triageOnly===true))extracted={...await readProcessingFile(file.bytes,file.name,undefined,false,readingOptions),contractIdentified:!!cached&&readingSnapshot(cached.extracted).contractIdentified===true};
     else {
      const detected=readingFilename(file.bytes,file.name);
      const preview=/\.(pdf|png|jpe?g|webp|tiff?|bmp|gif)$/i.test(detected)
@@ -584,14 +587,15 @@ export async function processContract(did:string,userId:string|null=null,downloa
    if(preservePreviousReading(cached?.extracted,extracted)){
     const preserved=preservedOcrReading(cached!.extracted,extracted);
     if(preserved!==cached!.extracted){
-     await sql.run('UPDATE processing_files SET extracted=? WHERE id=? AND extracted=?', preserved,cached!.id,cached!.extracted);
-     await sql.run('UPDATE contract_processing SET revision=revision+1 WHERE demand_id=?', did);await invalidate(did);
+     if(await writeAutomaticReading(sql,cached!.id,cached!.extracted,fields=>fields.length?null:preserved))await invalidate(did);
     }
     activeFiles.delete(did);continue;
    }
    if(deferredOcrWorker&&(extracted.transient||extracted.incomplete))
     extracted.awaitingOcr=true;
-   if(cached?.byteLength)await sql.run("UPDATE processing_files SET extracted=?,problem=? WHERE id=?", JSON.stringify(extracted), extracted.problem, cached.id);
+   if(cached?.byteLength){
+    if(!await writeAutomaticReading(sql,cached.id,cached.extracted,fields=>fields.length?null:JSON.stringify(extracted),extracted.problem||'')){activeFiles.delete(did);continue;}
+   }
    else {
     await sql.transaction(async () => {
      await saveProcessingFile({id:id(),demand_id:did,document_id:String(doc.id),ticket_hash:ticket.hash,name:file.name,mime:file.mime,bytes:file.bytes,extracted:JSON.stringify(extracted),problem:extracted.problem,created:now()},true);
@@ -610,7 +614,7 @@ export async function processContract(did:string,userId:string|null=null,downloa
     targetedPages++;
     activeFiles.set(did,{documentId:entry.file.document_id,targeted:true,page:target.page});
     const current=await sql.one('SELECT * FROM processing_files WHERE id=?', entry.file.id);
-    const before=JSON.parse(current.extracted);
+    const before=readingSnapshot(current.extracted);
     const bytes=await fileBytes(current);
     const complementary=/\.pdf$/i.test(entry.file.name)&&process.env.DOCUMENT_DOCLING_ENABLED==='true'?await readDoclingPage(bytes,target.page,{deadline}):null;
     const useful=complementary?.ok&&target.fields.some(key=>complementary.fields[key]?.some(value=>plausibleFieldValue(key,value)));
@@ -619,14 +623,11 @@ export async function processContract(did:string,userId:string|null=null,downloa
     // A confirmation or manual update made while OCR was running wins.
     if((await sql.one('SELECT extracted FROM processing_files WHERE id=?', entry.file.id))?.extracted!==current.extracted)continue;
     if(await sql.one('SELECT file_id FROM processing_file_reviews WHERE file_id=? AND extraction_hash=?', entry.file.id, sha256(Buffer.from(current.extracted))))continue;
-    const protectedNow=(await sql.all('SELECT field FROM processing_field_reviews WHERE file_id=? AND extraction_hash=?',entry.file.id,sha256(Buffer.from(current.extracted)))).map(r=>r.field);
-    const safeTarget={...target,fields:target.fields.filter(key=>!protectedNow.includes(key))};
-    if(!safeTarget.fields.length)continue;
-    const merged=JSON.stringify(mergeTargetedReading(before,reread,safeTarget));
-    await sql.run('UPDATE processing_files SET extracted=? WHERE id=?', merged, entry.file.id);
-    // Confirmed fields were excluded from targets and their original values/evidence remain intact.
-    await sql.run('UPDATE processing_field_reviews SET extraction_hash=? WHERE file_id=? AND extraction_hash=?', sha256(Buffer.from(merged)), entry.file.id, sha256(Buffer.from(current.extracted)));
-    await sql.run('UPDATE contract_processing SET revision=revision+1 WHERE demand_id=?', did);await invalidate(did);
+    const saved=await writeAutomaticReading(sql,entry.file.id,current.extracted,protectedFields=>{
+     const safeTarget={...target,fields:target.fields.filter(key=>!protectedFields.includes(key))};
+     return safeTarget.fields.length?JSON.stringify(mergeTargetedReading(before,reread,safeTarget)):null;
+    });
+    if(saved)await invalidate(did);
     activeFiles.delete(did);
    }
    if(targetedPages>=2)break;
@@ -638,11 +639,11 @@ export async function processContract(did:string,userId:string|null=null,downloa
    let calls=0;
    for(const cached of await filesFor(did,ticket.hash)){
     if(calls>=2||!keys.length)break;if(!cached.byteLength||!plan?.files.some(f=>f.id===cached.id&&f.contractForComparison)||await extractionReviewed(cached))continue;
-    const reading=JSON.parse(cached.extracted),bytes=await fileBytes(await sql.one('SELECT * FROM processing_files WHERE id=?', cached.id));
+    const reading=readingSnapshot(cached.extracted),bytes=await fileBytes(await sql.one('SELECT * FROM processing_files WHERE id=?', cached.id));
     if(!shouldReadVision(reading.vision,visionSignature(bytes,keys,visionConfig().model)))continue;
     calls++;const vision=await readWithVision(bytes,cached.name,reading.text||'',keys);
     if((await sql.one('SELECT hash FROM glpi_tickets WHERE external_id=?', demand.glpi_id))?.hash!==ticket.hash)return;
-    if(vision){await sql.run('UPDATE processing_files SET extracted=? WHERE id=?', JSON.stringify({...reading,vision}), cached.id);await sql.run('UPDATE contract_processing SET revision=revision+1 WHERE demand_id=?', did);await invalidate(did);}
+    if(vision&&await writeAutomaticReading(sql,cached.id,cached.extracted,()=>JSON.stringify({...reading,vision})))await invalidate(did);
    }
   }
   if((await sql.one("SELECT hash FROM glpi_tickets WHERE external_id=?", demand.glpi_id))?.hash===ticket.hash){await saveProcessingResult(did);await auditAsync(did, userId, "Leitura automática do GLPI e validação do preenchimento concluídas; sem escrita no helpdesk.");}
@@ -697,19 +698,19 @@ async function targetedRecovery(did:string,hash:string,comparisons?:any[]){
  const current=new Set(currentReadingDocuments(JSON.parse(ticket?.payload||'{}')).map(doc=>String(doc.id)));
  const recovery=[];
  for(const file of await filesFor(did,hash)){
-  if(!current.has(file.document_id)||!file.byteLength||file.problem||awaitsOcr(file)||!isFilledContract(JSON.parse(file.extracted).text||'',file.name)||JSON.parse(file.extracted).triageOnly)continue;
+  if(!current.has(file.document_id)||!file.byteLength||file.problem||awaitsOcr(file)||!isFilledContract(readingSnapshot(file.extracted).text||'',file.name)||readingSnapshot(file.extracted).triageOnly)continue;
   const extractedHash=sha256(Buffer.from(file.extracted));
   if(await sql.one('SELECT file_id FROM processing_file_reviews WHERE file_id=? AND extraction_hash=?', file.id, extractedHash))continue;
   const protectedFields=(await sql.all('SELECT field FROM processing_field_reviews WHERE file_id=? AND extraction_hash=?', file.id, extractedHash)).map(r=>r.field);
   const reader=/\.pdf$/i.test(file.name)&&process.env.DOCUMENT_DOCLING_ENABLED==='true'&&doclingConfig().ready?'docling':'ocr';
-  const targets=targetedReadingTargets(file.name,JSON.parse(file.extracted),pending,protectedFields,reader);
+  const targets=targetedReadingTargets(file.name,readingSnapshot(file.extracted),pending,protectedFields,reader);
   if(targets.length)recovery.push({file,targets});
  }
  return recovery;
 }
 async function targetedDeferred(did:string,hash:string){
  const entries=await targetedRecovery(did,hash);
- return entries.length>0&&entries.every(({file,targets})=>targets.every(t=>JSON.parse(file.extracted).targetedAttempts?.findLast((a:any)=>a.signature===t.signature)?.outcome==='deferred'));
+ return entries.length>0&&entries.every(({file,targets})=>targets.every(t=>readingSnapshot(file.extracted).targetedAttempts?.findLast((a:any)=>a.signature===t.signature)?.outcome==='deferred'));
 }
 async function needsFileRecovery(did:string,hash:string) {
  const cached=await filesFor(did,hash),ticket=await sql.one('SELECT payload FROM glpi_tickets WHERE external_id=(SELECT glpi_id FROM demands WHERE id=?)', did);
@@ -738,7 +739,7 @@ export async function recoveryReason(did:string,hash:string,ignorePause=false){
  const reasons=(await recoveryFiles(JSON.parse(ticket?.payload||'{}'),cached)).flatMap(({doc,file})=>{
   const name=String(file?.name||doc.name||doc.id).slice(0,60);
   if(!file)return [`${name}: anexo ainda não baixado`];
-  let e:any={};try{e=JSON.parse(file.extracted);}catch{return [`${name}: leitura salva corrompida`];}
+  let e:any={};try{e=readingSnapshot(file.extracted);}catch{return [`${name}: leitura salva corrompida`];}
   if(!file.byteLength)return [`${name}: download falhou${e.failureDetail?' — '+e.failureDetail:''}`];
   if(file.problem||e.problem)return [`${name}: leitura falhou${e.failureDetail?' — '+e.failureDetail:' — '+String(file.problem||e.problem).slice(0,80)}`];
   if(e.transient)return [`${name}: falha temporária do leitor`];
@@ -749,7 +750,7 @@ export async function recoveryReason(did:string,hash:string,ignorePause=false){
  const targets=(await targetedRecovery(did,hash)).map(({file,targets})=>`${file.name}: releitura direcionada das páginas ${targets.map(t=>t.page).join(', ')}`);
  return [outer&&'Erro no processamento: '+outer,...reasons,...targets].filter(Boolean).join(' | ')||'Recuperação pendente sem causa identificada';
 }
-async function recoveryProgress(did:string,hash:string){return (await filesFor(did,hash)).reduce((total,f)=>{const e=JSON.parse(f.extracted);return total+(f.byteLength?1:0)+(e.completedPages?.length||0)+Object.keys(e.fields||{}).length+(e.targetedReadings?.length||0)+(!e.awaitingOcr&&!e.incomplete&&!e.problem&&!f.problem&&e.text?.trim()?1:0);},0);}
+async function recoveryProgress(did:string,hash:string){return (await filesFor(did,hash)).reduce((total,f)=>{const e=readingSnapshot(f.extracted);return total+(f.byteLength?1:0)+(e.completedPages?.length||0)+Object.keys(e.fields||{}).length+(e.targetedReadings?.length||0)+(!e.awaitingOcr&&!e.incomplete&&!e.problem&&!f.problem&&e.text?.trim()?1:0);},0);}
 /** deadline: stop claiming new jobs after this moment (a serverless invocation has a time limit). */
 async function drainReadingQueue(deadline=Infinity) {
  if(draining||await recoveryPaused())return;
@@ -777,12 +778,14 @@ async function drainReadingQueue(deadline=Infinity) {
     if(deferredOcrWorker&&after>before)await recordOcrMonitor(sql,'progress');
     const current=await processingSource(job.demand_id);
     if(current.ticket?.hash!==job.ticket_hash)await durableQueue!.finish(job,'superseded');
-    else if(role==='api'&&!readerAvailable()&&!await needsFileRecovery(job.demand_id,job.ticket_hash)){
+    else if(role==='api'&&!readerAvailable()&&(await needsDeferredRecovery(job.demand_id,job.ticket_hash)||!await needsFileRecovery(job.demand_id,job.ticket_hash))){
      await durableQueue!.finish(job,'done');await queueCurrentReading(job.demand_id);
     }
     else if(await needsDemandRecovery(job.demand_id,job.ticket_hash)){
      const stillReadingFiles=await needsFileRecovery(job.demand_id,job.ticket_hash);
      const reason=stillReadingFiles?await recoveryReason(job.demand_id,job.ticket_hash):'targeted-fields';
+     const lastDetails=(await filesFor(job.demand_id,job.ticket_hash)).flatMap(f=>{const e=readingSnapshot(f.extracted);const a=e.targetedAttempts?.at(-1);return a?.reason?[`${f.name}: ${a.reason}`]:[];});
+     await sql.run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','readingFailure:'+job.demand_id,JSON.stringify({ticketHash:job.ticket_hash,at:now(),reason:reason==='targeted-fields'?lastDetails.join(' | ')||'Releitura executada; os campos pendentes não ganharam evidência suficiente.':reason}));
      await durableQueue!.finish(job,'retry',reason,after>before?after:undefined,Date.now()>=deadline||stillReadingFiles&&onlyTemporary(reason)||!stillReadingFiles&&await targetedDeferred(job.demand_id,job.ticket_hash));
     }
     else await durableQueue!.finish(job,'done','',after>before?after:undefined);
@@ -799,7 +802,7 @@ export async function queueCurrentReading(did:string,replacement=false){
  if(!ticket||!demand||['Concluído','Cancelado','Em assinatura'].includes(demand.stage))return;
  const digital=await needsFileRecovery(did,ticket.hash),deferred=await needsDeferredRecovery(did,ticket.hash);
  const targeted=(await targetedRecovery(did,ticket.hash)).length>0;
- if(digital||deferred||targeted)await readingQueue().enqueue(did,ticket.hash,replacement||targeted&&!digital,digital||deferred,!digital&&(deferred||targeted),targeted,replacement);
+ if(digital||deferred||targeted)await readingQueue().enqueue(did,ticket.hash,replacement||targeted&&!digital,digital||deferred,deferred||!digital&&targeted,targeted,replacement);
  else await readingQueue().settleIdle(did,ticket.hash,true);
 }
 /** Updates saved results and queues every demand whose files still need reading. */
@@ -824,9 +827,9 @@ async function scanDemands(deadline=Infinity){
    if(job.status==='Analisando'||result.fingerprint!==await fingerprint(d.id))
     await saveProcessingResult(d.id);
    if(closedInGlpi(d.status))continue;
-   const fileRecovery=await needsFileRecovery(d.id,job.ticket_hash),targeted=(await targetedRecovery(d.id,job.ticket_hash)).length>0;
-   if(fileRecovery||targeted)await queue.enqueue(d.id,job.ticket_hash,targeted&&!fileRecovery,fileRecovery,!fileRecovery&&targeted,targeted);
-   else if(await needsDeferredRecovery(d.id,job.ticket_hash))await queue.enqueue(d.id,job.ticket_hash,false,true,true);
+   const fileRecovery=await needsFileRecovery(d.id,job.ticket_hash),targeted=(await targetedRecovery(d.id,job.ticket_hash)).length>0,deferred=await needsDeferredRecovery(d.id,job.ticket_hash);
+   if(deferred)await queue.enqueue(d.id,job.ticket_hash,false,true,true,targeted);
+   else if(fileRecovery||targeted)await queue.enqueue(d.id,job.ticket_hash,targeted&&!fileRecovery,fileRecovery,!fileRecovery&&targeted,targeted);
    else await queue.settleIdle(d.id,job.ticket_hash,true);
   }
 }
