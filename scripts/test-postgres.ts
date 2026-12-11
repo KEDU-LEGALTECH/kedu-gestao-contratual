@@ -1,4 +1,4 @@
-// Runs test files against a local PostgreSQL. Each file gets a throwaway database cloned from a
+// Runs test files against a local PostgreSQL. Completed tests must not wait for idle connection pools. Each file gets a throwaway database cloned from a
 // template whose schema comes from the SQLite migrations, converted exactly as the importer does.
 // Usage: KEDU_TEST_PG_URL=postgres://user:pass@localhost:5432/postgres tsx scripts/test-postgres.ts [files...]
 import { spawn } from "node:child_process";
@@ -39,9 +39,10 @@ async function buildTemplate() {
 
 function runFile(file: string, database: string) {
   return new Promise<{ file: string; code: number; output: string }>(resolve => {
-    const child = spawn(process.execPath, ["--import", "tsx", "--test", "--test-reporter=spec", file], {
+    const child = spawn(process.execPath, ["--import", "tsx", "--test", "--test-force-exit", "--test-reporter=spec", file], {
       env: { ...process.env, KEDU_DATABASE: "postgres", KEDU_PG_URL: databaseUrl(database), KEDU_PG_SCHEMA: "public", KEDU_PG_POOL: "2",
         KEDU_FILE_STORE_DIR: mkdtempSync(join(tmpdir(), "kedu-pg-files-")) },
+      timeout:180000,
     });
     let output = "";
     child.stdout.on("data", chunk => { output += chunk; });
@@ -64,7 +65,7 @@ async function main() {
       const file = files[next++];
       const database = "kedu_test_" + Math.random().toString(36).slice(2, 10);
       await root.unsafe(`CREATE DATABASE ${database} TEMPLATE ${template}`);
-      try { results.push(await runFile(file, database)); }
+      try { const result=await runFile(file, database);results.push(result);console.log(`${result.code?"FALHA":"OK"} ${file} (${results.length}/${files.length})`); }
       finally { await root.unsafe(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`); }
     }
   }));
