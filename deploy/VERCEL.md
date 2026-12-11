@@ -241,10 +241,10 @@ não entram. Cada objeto é verificado por tamanho e hash; referências do banco
 podem apontar para um objeto ausente. O runner restaura o dump em um PostgreSQL 17
 local descartável e confere tabelas, referências e arquivos antes da criptografia.
 O banco de produção nunca é o destino de restauração. A retenção do artefato é de
-14 dias no repositório privado; a empresa deve manter a senha separada e cópia
+14 dias como artefato criptografado no repositório público; a empresa deve manter a senha separada e cópia
 criptografada segundo sua política de retenção.
 
-Para recuperar, baixar o artefato privado autorizado, descriptografar em ambiente
+Para recuperar, baixar o artefato criptografado autorizado, descriptografar em ambiente
 controlado com GPG e extrair em diretório vazio. Restaurar `database.dump` em um
 banco isolado usando `pg_restore --exit-on-error --no-owner --no-privileges`,
 validar as contagens do manifesto e enviar `objects/<hash>` ao bucket **privado**
@@ -288,3 +288,50 @@ na fila real deve ser conferida após o deploy da branch migracao-supabase.
 O painel de saúde só informa backup comprovado depois de o workflow restaurar o
 banco, conferir anexos e publicar o artefato criptografado. Ausência de registro
 é apresentada como pendência, não como saúde confirmada.
+
+
+### OCR sem acionamento adicional na Vercel
+
+O caminho preferido para avançar a fila é o próprio `paddleocr-check.yml`, no
+runner padrão `ubuntu-24.04` do repositório **público** KEDU-LEGALTECH/kedu-gestao-contratual.
+O GitHub não cobra computação desse runner em repositório público. O workflow de
+OCR não publica artefatos nem cria caches de npm/pip. Os documentos continuam no
+bucket privado; visibilidade pública do código não autoriza publicar documentos,
+segredos, extratos de leitura ou logs com dados contratuais.
+
+Ao executar manualmente, selecionar `migracao-supabase`, `run_worker=true` e até
+`remaining_batches=3`. Um lote usa o orçamento existente de dez minutos de leitura;
+se terminar com pendências e avanço confirmado pelo monitor, poderá solicitar o
+próximo lote com contador decrescente. São no máximo quatro lotes por disparo
+(inicial + três continuações), cada job limitado a 25 minutos incluindo preparação.
+O agendamento também começa com três continuações. O worker continua serializado
+pela mesma trava de concorrência e pela fila durável. Outro lote já em execução ou
+aguardando, pausa administrativa, ausência de avanço, fila vazia ou fim da janela
+07h13–19h43 de Brasília impedem a continuação. O próximo agendamento ou disparo
+manual pode tentar novamente; a fila nunca é apagada para simular avanço.
+
+A continuação usa o `GITHUB_TOKEN` temporário do próprio job, com `actions: write`
+e `contents: read`, somente neste repositório. Não criar token pessoal nem cadastrar
+credencial na Vercel para esse caminho. O checkout não mantém a credencial Git.
+Antes de solicitar outra execução, confirma que o repositório ainda é público;
+se ficar privado, a continuação é bloqueada. Leituras reais automáticas e manuais
+neste workflow também ficam restritas à branch de produção e ao repositório público.
+O teste de fixtures continua disponível sem usar dados de produção.
+
+Manter `KEDU_OCR_DISPATCH_ENABLED` ausente ou `false` na Vercel. A reserva pela
+Vercel permanece desligada. Não mudar plano, orçamento ou limite compartilhado da
+Vercel, GitHub ou Supabase. Em 11/12/2026 foram verificados o orçamento Actions de
+US$ 0 para excedentes e o Spend Cap do Supabase já ativados; não foram modificados.
+O OCR acessa diretamente o Supabase e consome a franquia de consultas/transferência
+já contratada. O Spend Cap protege os itens cobertos, mas não elimina assinatura,
+computação ou adicionais existentes. Se a franquia acabar, preservar a fila e
+aguardar a renovação; não desligar o teto nem contratar capacidade automaticamente.
+O funcionamento do restante da equipe não é controlado por este workflow.
+
+Referências de cobrança: https://docs.github.com/en/actions/concepts/billing-and-usage
+ e https://supabase.com/docs/guides/platform/cost-control.
+
+A branch de revisão `codex/finalizacao-relatorios-operacao` tem deploy automático
+desabilitado em `vercel.json`, evitando outro build de preview para estes ajustes.
+Essa exceção só vale para essa branch do Kedu; `migracao-supabase` continua com
+publicação automática após o merge autorizado.
