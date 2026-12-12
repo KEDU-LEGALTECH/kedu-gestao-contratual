@@ -4,12 +4,13 @@ import {sameRequestedValue} from './request-expectations.js';
 import {plausibleFieldValue} from './field-plausibility.js';
 import {fieldExcerpt} from './reading-guidance.js';
 type Target={page:number;fields:string[];signature:string};
-export const targetedReadingVersion=2;
+export const targetedReadingVersion=3;
 /** No guessed crop, expected value or reference text is sent to OCR. */
 export function targetedReadingTargets(name:string,reading:any,comparisons:any[],protectedFields:string[]=[],reader='ocr'):Target[]{
  if(reading.problem||reading.incomplete||reading.decorative||!/\.(pdf|png|jpe?g|webp|tiff?|bmp|gif)$/i.test(name))return [];
  const pages=new Map<number,Set<string>>();
  for(const c of comparisons){
+  if(/^reference_/.test(c.reviewReason?.code||'')||['name_contained','qualified_name'].includes(c.reviewReason?.code))continue;
   if(!['missing','review'].includes(c.status)||protectedFields.includes(c.field)||c.partlyMatches||['conflicting_values','trade_name','qualified_name','spreadsheet_calculation','invalid_identifier'].includes(c.reviewReason?.code))continue;
   const belongs=String(c.source||'').includes(name)||c.sourceDocuments?.includes(name)||!['not_sent','source_unidentified'].includes(missingFieldEvidence(c.field,[{name,text:reading.text||''}]).reason);
   if(!belongs)continue;
@@ -29,7 +30,7 @@ export function targetedReadingTargets(name:string,reading:any,comparisons:any[]
 }
 /** Failed rereads cannot erase saved text/fields. Only pending keys may gain evidence. */
 export function mergeTargetedReading(previous:any,next:any,target:Target,at=new Date().toISOString()){
- const deferred=next.awaitingOcr||next.transient||next.warnings?.some((w:string)=>/PaddleOCR indisponível/.test(w));
+ const deferred=next.awaitingOcr||next.transient||/tempo|timeout|deadline/i.test(next.failureDetail||next.problem||'')||next.warnings?.some((w:string)=>/PaddleOCR indisponível/.test(w));
  const attempt={signature:target.signature,page:target.page,fields:target.fields,at,outcome:deferred?'deferred':next.problem||next.incomplete?'failed':'completed',reason:String(next.failureDetail||next.problem||(deferred?'Leitor indisponível nesta execução':next.incomplete?'Páginas ainda incompletas':!next.text?.trim()?'Página lida sem texto reconhecível':'')).slice(0,500),engine:next.ocrEngine||next.method||'não informado'};
  const merged={...previous,targetedAttempts:[...(previous.targetedAttempts||[]),attempt]};
  if(deferred||next.problem||next.incomplete||!next.text?.trim())return merged;

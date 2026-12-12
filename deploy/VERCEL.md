@@ -335,3 +335,42 @@ A branch de revisão `codex/finalizacao-relatorios-operacao` tem deploy automát
 desabilitado em `vercel.json`, evitando outro build de preview para estes ajustes.
 Essa exceção só vale para essa branch do Kedu; `migracao-supabase` continua com
 publicação automática após o merge autorizado.
+
+
+### Retomada de OCR após atraso do GitHub e recuperação de páginas
+
+A publicação de mudanças no workflow/leitor em `migracao-supabase` inicia uma
+sequência limitada no GitHub, quando `KEDU_OCR_WORKER_ENABLED=true`. O agendamento
+preferencial continua igual. Se o GitHub executar um agendamento atrasado durante
+a noite, a sequência pode terminar fora da janela preferencial, sem descartar o
+contador restante nem renová-lo. Continuam no máximo quatro lotes por disparo,
+somente com progresso, sem paralelismo, com pausa administrativa, validação de
+repositório público e do runner padrão gratuito. O GitHub não garante pontualidade
+do cron; a publicação dá um ponto inicial adicional, sem criar agendador na Vercel.
+
+Páginas de PDF que falham deixam metadados de tentativa no cache de páginas,
+separados da leitura concluída. Rodadas seguintes priorizam páginas ainda não
+tentadas, em vez de gastar todo o orçamento sempre na mesma página. Uma falha não
+cancela o OCR complementar das demais páginas. Uma nova tentativa usa resolução
+limitada menor para reduzir o tempo de renderização, mantendo os mesmos critérios
+de evidência e confiança. Páginas explícitas como pendentes impedem que o arquivo
+seja armazenado ou reutilizado como leitura completa.
+
+Resultados bons de página são preservados para o mesmo SHA-256 original e versão
+do leitor, mesmo se o fingerprint do código mudar por ajustes de agendamento.
+Metadados de falha nunca substituem essas páginas boas e não são prova de leitura.
+Não se excluem originais, pendências ou confirmações para reduzir contadores.
+
+Releituras de campos não recebem conflitos de referência (`reference_*`), nome
+comercial contido ou divergências estruturais como tarefa de OCR. Essas questões
+continuam visíveis na conferência, sem aprovação automática ou cópia do GLPI.
+Timeouts permitem retomada, preservando a extração anterior. O worker concilia
+reservas de releitura que já não tenham trabalho elegível, sem marcar os campos
+como conferidos. O fingerprint de processamento e a versão dos alvos foram
+atualizados para que a regra nova alcance demandas abertas.
+
+A branch `codex/ocr-retomada-paginas` também tem preview automático desabilitado
+para evitar builds da Vercel nesta revisão. Nenhum plano, limite compartilhado,
+instância, API paga ou configuração de outro projeto é alterado. A eficácia no
+saldo real da fila deve ser medida após merge e execução; os testes sintéticos
+não comprovam leitura completa dos documentos reais nem aprovação jurídica.

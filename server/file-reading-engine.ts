@@ -1,3 +1,4 @@
+import {orderPendingPages,failedPage,reusableReading} from './pdf-page-recovery.js';
 import { createRequire } from "node:module";
 import {createHash} from 'node:crypto';
 import { dirname,join,extname } from "node:path";
@@ -167,7 +168,7 @@ async function pdf(bytes:Buffer,progress?:(reading:Reading)=>void,nativeOnly=fal
   const snapshot=(partial=false):Reading=>{
    const reading=result(texts.join('\n\n'),usedOcr?'PDF com OCR':'Texto do PDF',usedOcr,scores.length?Math.min(...scores):undefined,document.numPages);
    // A page the reader could not finish does not show that the file is blank.
-   return {...reading,problem:reading.problem&&unreadPages.length?`Não foi possível concluir a leitura da(s) página(s) ${unreadPages.join(', ')}. Isso não indica, por si só, que o arquivo esteja em branco.`:reading.problem,fields:mergeExtractedFields(mergeExtractedFields(reading.fields,tableFields),ocrFields),completedPages:[...completedPages].sort((a,b)=>a-b),pendingPages:Array.from({length:document.numPages},(_,i)=>i+1).filter(n=>!completedPages.has(n)),fieldOrigins:structuredClone(fieldOrigins),fieldConfidence:{...fieldConfidence},tableFields,digitalFields:structuredClone(digitalFields),verifiedFields:document.numPages===1&&verified.length===1?verified[0]:[],incomplete:partial||unreadPages.length>0,needsReview:partial||usedOcr||unreadPages.length>0,warnings:[...warnings,...(unreadPages.length?['Páginas com leitura inconclusiva: '+unreadPages.join(', ')+'.']:[])],ocrEngine:usedOcr?(paddleUsed?'PaddleOCR / OpenCV (Tesseract quando necessário)':'Tesseract'):undefined};
+   return {...reading,problem:reading.problem&&unreadPages.length?`Não foi possível concluir a leitura da(s) página(s) ${unreadPages.join(', ')}. Isso não indica, por si só, que o arquivo esteja em branco.`:reading.problem,fields:mergeExtractedFields(mergeExtractedFields(reading.fields,tableFields),ocrFields),completedPages:[...completedPages].sort((a,b)=>a-b),pendingPages:Array.from({length:document.numPages},(_,i)=>i+1).filter(n=>!completedPages.has(n)),fieldOrigins:structuredClone(fieldOrigins),fieldConfidence:{...fieldConfidence},tableFields,digitalFields:structuredClone(digitalFields),verifiedFields:document.numPages===1&&verified.length===1?verified[0]:[],incomplete:partial||completedPages.size<document.numPages,needsReview:partial||usedOcr||unreadPages.length>0,warnings:[...warnings,...(unreadPages.length?['Páginas com leitura inconclusiva: '+unreadPages.join(', ')+'.']:[])],ocrEngine:usedOcr?(paddleUsed?'PaddleOCR / OpenCV (Tesseract quando necessário)':'Tesseract'):undefined};
   };
   // Read EVERY digital page before spending the OCR budget. A scan on page 1
   // must not hide the selectable fields on later pages if the deadline expires.
@@ -202,9 +203,9 @@ async function pdf(bytes:Buffer,progress?:(reading:Reading)=>void,nativeOnly=fal
    progress?.({...snapshot(true),warnings:[`Camada digital: ${n} de ${document.numPages} páginas. OCR ainda não concluído.`]});
   }
   // Pages without a usable text layer first; complementary OCR uses what time is left.
-  pendingPages.sort((a,b)=>Number(complementary.has(a))-Number(complementary.has(b))||a-b);
+  pendingPages.splice(0,pendingPages.length,...orderPendingPages(pendingPages,complementary,options.savedPages||{}));
   const required=pendingPages.filter(n=>!complementary.has(n)).length;
-  const deadline=Math.min(Date.now()+140000,options.deadline??Infinity);let skipComplementary=false;
+  const deadline=Math.min(Date.now()+140000,options.deadline??Infinity);
   const appendOcrText=(page:number,ocrText:string,confidence?:number)=>{
    const tokens=(text:string)=>text.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().match(/[a-z0-9]+/g)||[];
    const text=texts[page-1],digital=new Set(tokens(text));
@@ -216,7 +217,7 @@ async function pdf(bytes:Buffer,progress?:(reading:Reading)=>void,nativeOnly=fal
   for(let index=0;index<pendingPages.length;index++){
    const n=pendingPages[index],registrationPage=/cart[aã]o|cnpj/i.test(name)||/cadastro nacional|comprovante de inscri|situa[çc][ãa]o cadastral/i.test(digitalTexts[pendingPages[index]-1]||''),budget=pdfPageBudget(deadline-Date.now(),registrationPage);
    const cached=options.savedPages?options.savedPages[n]:cachedPdfPage(originalHash,n);
-   if(cached&&!cached.problem&&!cached.incomplete){
+   if(cached&&reusableReading(cached)){
     Object.assign(fieldConfidence,cached.fieldConfidence||{});
     if(cached.fieldOrigins){
      for(const [field,origins] of Object.entries(cached.fieldOrigins))(fieldOrigins[field]??=[]).push(...origins);
@@ -226,7 +227,6 @@ async function pdf(bytes:Buffer,progress?:(reading:Reading)=>void,nativeOnly=fal
     if(cached.ocrEngine?.includes('Paddle'))paddleUsed=true;
     completedPages.add(n);progress?.(snapshot(true));continue;
    }
-   if(complementary.has(n)&&skipComplementary){warnings.push(`Página ${n}: texto digital mantido; OCR complementar não executado.`);continue;}
    if(budget<2000){if(complementary.has(n))warnings.push(`Página ${n}: texto digital mantido; OCR complementar não executado por tempo.`);else unreadPages.push(n);continue;}
    const page=await document.getPage(n);
    const pageStarted=Date.now();let blockFields:Record<string,string[]>={},pageOcrFields:Record<string,string[]>={},pageConfidence:Record<string,number>={};
@@ -234,7 +234,8 @@ async function pdf(bytes:Buffer,progress?:(reading:Reading)=>void,nativeOnly=fal
    try {
     await withinBudget(async()=>{
     const base=page.getViewport({scale:1});
-    const scale=Math.min(2.5,3200/Math.max(base.width,base.height));
+    const retry=!!cached?.pageAttempt;
+    const scale=Math.min(retry?2:2.5,(retry?2400:3200)/Math.max(base.width,base.height));
     if(!Number.isFinite(scale) || scale<=0)throw Error("Dimensão de página inválida.");
     const viewport=page.getViewport({scale});
     const canvas=createCanvas(Math.ceil(viewport.width),Math.ceil(viewport.height));
@@ -248,7 +249,7 @@ async function pdf(bytes:Buffer,progress?:(reading:Reading)=>void,nativeOnly=fal
     // Two agreeing Paddle/OpenCV passes are the primary reader. Tesseract is
     // an independent fallback only when the page remains weak or unstructured.
     let recognition:{data:{text:string;confidence:number;verifiedFields:string[]}};
-    if(combined&&confident&&Object.keys(combined.fields).length){
+    if(combined&&confident){
      recognition={data:{text:combined.text,confidence:Math.min(...paddle!.passes.map(pass=>pass.reduce((s,b)=>s+b.confidence,0)/Math.max(1,pass.length))),verifiedFields:combined.verifiedFields}};
     }else{worker??=await ocrSession();if(!active){void worker.terminate();worker=undefined;throw Error('Leitura cancelada.');}recognition={data:await recognizeImage(worker,png)};}
     if(!active)throw Error('Leitura cancelada.');
@@ -279,8 +280,9 @@ async function pdf(bytes:Buffer,progress?:(reading:Reading)=>void,nativeOnly=fal
     if(!recognition.data.text.trim())throw Error(`Página ${n}: nenhum texto legível encontrado. Confira a digitalização.`);
     },budget,()=>{active=false;void worker?.terminate();worker=undefined;closePaddle();});
    }catch(error:any){
-    // One timeout restarts the OCR engine; further complementary pages keep their digital text instead of cascading.
-    if(complementary.has(n)){skipComplementary=true;warnings.push(`Página ${n}: texto digital mantido; OCR complementar não concluído (${error.message||'leitura inconclusiva'}).`);}
+    // Persist the failed attempt so another page gets priority in the next bounded pass.
+    if(options.savePage)options.savePage(n,failedPage(cached,error));
+    if(complementary.has(n)){warnings.push(`Página ${n}: texto digital mantido; OCR complementar não concluído (${error.message||'leitura inconclusiva'}).`);}
     else{unreadPages.push(n);warnings.push(`Página ${n}: ${error.message||'leitura inconclusiva'}`);}
    }
    finally{page.cleanup();}

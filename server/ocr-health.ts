@@ -38,6 +38,7 @@ export function ocrHealth(m:OcrMonitor,pending:number,paused:boolean,oldest:numb
  if(!pending)return {...base,state:'idle',message:'Nenhum arquivo ou releitura direcionada aguardando OCR neste acesso.'};
  if(paused)return {...base,state:'paused',message:'A leitura automática está pausada. A fila será retomada quando o administrador reativar a leitura.'};
  const minute=(now%86400000)/60000,inWindow=minute>=613&&minute<=1363;
+ if(!inWindow&&m.outcome==='running'&&Number.isFinite(lastHeartbeat)&&now-lastHeartbeat<20*60000&&Number.isFinite(lastProgress)&&now-lastProgress<120*60000)return {...base,state:'waiting',message:'O leitor automático está em execução. Um lote atrasado pode continuar fora dos horários preferenciais; não é necessário reenviar arquivos.'};
  if(!inWindow)return {...base,state:'scheduled',message:'A fila aguarda o próximo período de leitura automática, das 07h13 às 19h43 de Brasília. Não é necessário reenviar arquivos.'};
  const waitingSince=Date.parse(m.waitingSince||'');
  const baseline=Number.isFinite(waitingSince)?Math.max(waitingSince,Number.isFinite(lastProgress)?lastProgress:waitingSince):oldest;

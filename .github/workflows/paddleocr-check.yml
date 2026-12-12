@@ -1,6 +1,14 @@
 name: Verificar PaddleOCR e preparar leitor Kedu
 
 on:
+  push:
+    branches: [migracao-supabase]
+    paths:
+      - '.github/workflows/paddleocr-check.yml'
+      - 'scripts/ocr-*.ts'
+      - 'server/*reading*.ts'
+      - 'server/*ocr*.ts'
+      - 'server/contract-processing.ts'
   workflow_dispatch:
     inputs:
       run_worker:
@@ -23,23 +31,23 @@ permissions:
 jobs:
   verificar:
     # Scheduled runs always read the queue; they are skipped while the reader is not enabled.
-    if: ${{ !(github.event_name == 'schedule' || inputs.run_worker) || (vars.KEDU_OCR_WORKER_ENABLED == 'true' && github.event.repository.private == false && github.ref == 'refs/heads/migracao-supabase') }}
+    if: ${{ !((github.event_name == 'schedule' || github.event_name == 'push') || inputs.run_worker) || (vars.KEDU_OCR_WORKER_ENABLED == 'true' && github.event.repository.private == false && github.ref == 'refs/heads/migracao-supabase') }}
     # Token efêmero, limitado a este repositório; não cria credencial na Vercel.
     permissions:
       contents: read
       actions: write
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    environment: ${{ (github.event_name == 'schedule' || inputs.run_worker) && 'kedu-ocr' || 'kedu-ocr-fixtures' }}
+    environment: ${{ ((github.event_name == 'schedule' || github.event_name == 'push') || inputs.run_worker) && 'kedu-ocr' || 'kedu-ocr-fixtures' }}
     concurrency:
-      group: ${{ (github.event_name == 'schedule' || inputs.run_worker) && 'kedu-ocr-worker' || format('kedu-ocr-fixtures-{0}', github.run_id) }}
+      group: ${{ ((github.event_name == 'schedule' || github.event_name == 'push') || inputs.run_worker) && 'kedu-ocr-worker' || format('kedu-ocr-fixtures-{0}', github.run_id) }}
       cancel-in-progress: false
     env:
       OCR_ENGINE: paddle
       READING_CACHE: 'off'
       DOCUMENT_VISION_ENABLED: 'false'
       GEMINI_PAID_DATA_APPROVED: 'false'
-      RUN_WORKER: ${{ github.event_name == 'schedule' || inputs.run_worker }}
+      RUN_WORKER: ${{ (github.event_name == 'schedule' || github.event_name == 'push') || inputs.run_worker }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -47,6 +55,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
+          package-manager-cache: false
       - run: npm ci
       - name: Conferir a fila de OCR
         id: fila
@@ -116,7 +125,7 @@ jobs:
         if: ${{ env.RUN_WORKER == 'true' && steps.depois.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          OCR_BATCHES_LEFT: ${{ github.event_name == 'schedule' && '3' || inputs.remaining_batches || '0' }}
+          OCR_BATCHES_LEFT: ${{ (github.event_name == 'schedule' || github.event_name == 'push') && '3' || inputs.remaining_batches || '0' }}
           OCR_PENDING_AFTER: ${{ steps.depois.outputs.pendentes }}
           OCR_PROGRESS_BEFORE: ${{ steps.fila.outputs.progress }}
           OCR_PROGRESS_AFTER: ${{ steps.depois.outputs.progress }}

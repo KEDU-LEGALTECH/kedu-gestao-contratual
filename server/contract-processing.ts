@@ -103,7 +103,7 @@ async function fingerprint(did:string) {
  ]);
  // Change this tag whenever a conferência rule changes: every open demand is then recalculated
  // by the next reading cycle, without anyone opening it.
- return sha256(Buffer.from(JSON.stringify(['v59-protected-reading-writes',resolutions,d,templates,contracts,signed,confirmed])));
+ return sha256(Buffer.from(JSON.stringify(['v60-ocr-page-recovery',resolutions,d,templates,contracts,signed,confirmed])));
 }
 export async function processingSource(did:string) {
  const demand=await sql.one("SELECT * FROM demands WHERE id=?", did);
@@ -818,6 +818,7 @@ async function scanDemands(deadline=Infinity){
     if(ticket){
      const files=await needsFileRecovery(d.id,ticket.hash),targeted=(await targetedRecovery(d.id,ticket.hash)).length>0;
      if(files||targeted)await queue.enqueue(d.id,ticket.hash,targeted&&!files,files,true,targeted);
+     else await queue.settleIdle(d.id,ticket.hash,true);
     }
     continue;
    }
