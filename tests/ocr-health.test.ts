@@ -25,3 +25,7 @@ test('monitor considera somente versões atuais, substituições e demandas auto
   assert.equal((await scopedOcrHealth(sql,new Set(),at('13:00:00'))).pending,0);
  }finally{db.close();}
 });
+
+test('lote atrasado em execução fora da janela não é apresentado como parado',()=>{
+ const now=Date.parse('2026-12-12T03:30:00Z');const h=ocrHealth({outcome:'running',lastHeartbeatAt:new Date(now-60000).toISOString(),lastProgressAt:new Date(now-120000).toISOString()},1,false,now-3600000,now);assert.equal(h.state,'waiting');assert.match(h.message,/em execução/);
+});

@@ -10,8 +10,7 @@ export async function continueOcr(env:NodeJS.ProcessEnv,request:typeof fetch=fet
  if(!/^\d+$/.test(env.OCR_BATCHES_LEFT||'')||!Number.isInteger(left)||left<1||left>3)return 'batch_limit';
  if(!Number.isFinite(pending)||pending<=0||env.OCR_PAUSED!=='false')return 'idle_or_paused';
  if(!Number.isFinite(before)||!Number.isFinite(after)||after<=before)return 'no_progress';
- const minute=(now%86400000)/60000;
- if(minute<613||minute>1363)return 'outside_window';
+ // A delayed scheduled run may finish at night. Its bounded continuation must not be discarded.
  if(!env.GH_TOKEN)return 'missing_token';
  const headers={Authorization:'Bearer '+env.GH_TOKEN,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};
  const root='https://api.github.com/repos/'+repository;

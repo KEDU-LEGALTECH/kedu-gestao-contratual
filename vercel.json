@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "git": {"deploymentEnabled": {"codex/finalizacao-relatorios-operacao": false}},
+  "git": {"deploymentEnabled": {"codex/finalizacao-relatorios-operacao": false, "codex/ocr-retomada-paginas": false}},
   "regions": ["yul1"],
   "buildCommand": "npm run build",
   "outputDirectory": "dist",

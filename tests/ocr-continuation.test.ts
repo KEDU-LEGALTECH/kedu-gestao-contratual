@@ -14,7 +14,7 @@ test('continuação é finita e não duplica o lote atual',async()=>{
 });
 test('sem progresso, fila vazia, pausa, orçamento inválido ou outra branch não consultam GitHub',async()=>{
  const a=api();for(const patch of [{OCR_PROGRESS_AFTER:'100'},{OCR_PROGRESS_AFTER:''},{OCR_PENDING_AFTER:'0'},{OCR_PENDING_AFTER:'x'},{OCR_PAUSED:'true'},{OCR_PAUSED:''},{OCR_BATCHES_LEFT:'4'},{OCR_BATCHES_LEFT:'1.5'},{GITHUB_REF:'refs/heads/another'},{GITHUB_REPOSITORY:'another/repo'}])assert.notEqual(await continueOcr({...env,...patch},a.request,at),'continued');
- assert.equal(await continueOcr(env,a.request,Date.parse('2026-12-12T02:00:00Z')),'outside_window');assert.equal(a.calls.length,0);
+ assert.equal(a.calls.length,0);
 });
 test('repositório privado e lote já na fila impedem novo disparo',async()=>{
  const privateRepo=api({private:true});assert.equal(await continueOcr(env,privateRepo.request,at),'not_public');assert.equal(privateRepo.calls.length,1);
@@ -23,3 +23,5 @@ test('repositório privado e lote já na fila impedem novo disparo',async()=>{
 test('falha do GitHub não cria laço nem expõe credenciais',async()=>{
  const a=api({status:403});assert.equal(await continueOcr(env,a.request,at),'github_unavailable');assert.equal(a.calls.length,1);
 });
+
+test('agendamento atrasado continua fora da janela sem renovar o limite de lotes',async()=>{const a=api();assert.equal(await continueOcr({...env,OCR_BATCHES_LEFT:'1'},a.request,Date.parse('2026-12-12T03:30:00Z')),'continued');assert.equal(a.calls.at(-1)!.body.inputs.remaining_batches,'0');});

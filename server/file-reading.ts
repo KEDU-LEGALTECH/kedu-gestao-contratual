@@ -1,3 +1,4 @@
+import {reusableReading,saveReadingPage,savedReadingPages} from './pdf-page-recovery.js';
 import { fork,type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
@@ -15,7 +16,7 @@ import type {Sql} from './sql.js';
 import {paddleRuntimePath,readerAvailable} from './paddle-ocr.js';
 export const readerVersion=4;
 export const supportedReading=/\.(docx|doc|pdf|png|jpe?g|webp|tiff?|bmp|gif|txt|csv|odt|xlsx|pptx)$/i;
-export type Reading={version:number;text:string;fields:Record<string,string[]>;problem:string;method:string;needsReview:boolean;incomplete?:boolean;completedPages?:number[];pendingPages?:number[];confidence?:number;fieldConfidence?:Record<string,number>;pages?:number;formulaCount?:number;warnings?:string[];verifiedFields?:string[];digitalFields?:Record<string,string[]>;tableFields?:Record<string,string[]>;ocrEngine?:string;preprocessing?:string[];calculatedFields?:Record<string,string[]>;transient?:boolean;awaitingOcr?:boolean;fieldOrigins?:Record<string,{value:string;page:number;excerpt:string}[]>;timings?:{queueMs:number;readMs:number;shutdownMs:number;totalMs:number;cacheHit?:boolean}};
+export type Reading={version:number;text:string;fields:Record<string,string[]>;problem:string;method:string;needsReview:boolean;incomplete?:boolean;completedPages?:number[];pendingPages?:number[];confidence?:number;fieldConfidence?:Record<string,number>;pages?:number;formulaCount?:number;warnings?:string[];verifiedFields?:string[];digitalFields?:Record<string,string[]>;tableFields?:Record<string,string[]>;ocrEngine?:string;preprocessing?:string[];calculatedFields?:Record<string,string[]>;transient?:boolean;awaitingOcr?:boolean;fieldOrigins?:Record<string,{value:string;page:number;excerpt:string}[]>;timings?:{queueMs:number;readMs:number;shutdownMs:number;totalMs:number;cacheHit?:boolean};pageAttempt?:import("./pdf-page-recovery.js").PageAttempt};
 export function readingFailure(problem:string):Reading{return {version:readerVersion,text:"",fields:{},problem,method:"inconclusiva",needsReview:false};}
 /** A scan or image on a host without PaddleOCR: not a failure of the file, it waits for the OCR reader. */
 export const awaitingOcrReading=():Reading=>({...readingFailure("Aguardando leitura com OCR: este arquivo é imagem ou digitalização e será lido em uma rodada automática de OCR. O original está disponível para consulta."),awaitingOcr:true});
@@ -78,8 +79,8 @@ async function readSingleFile(bytes:Buffer,name:string,region:ReadingRegion|unde
  if(pageStore){
   const cutoff=new Date(Date.now()-30*86400000).toISOString();
   await pageStore.run('DELETE FROM reading_pages WHERE created<?',cutoff);
-  for(const row of await pageStore.all('SELECT page,reading FROM reading_pages WHERE original_hash=? AND reader_fingerprint=?',originalHash,pageFingerprint))
-   savedPages[Number(row.page)]=JSON.parse(row.reading);
+  const rows=await pageStore.all('SELECT page,reading,reader_fingerprint FROM reading_pages WHERE original_hash=? ORDER BY created',originalHash);
+  Object.assign(savedPages,savedReadingPages(rows as any,pageFingerprint,readerVersion));
  }
  const remaining=Math.min(180000,(options.deadline??Infinity)-Date.now());
  if(remaining<=0)return {...readingFailure('Ciclo encerrado; nova tentativa pendente.'),transient:true};
@@ -107,8 +108,8 @@ async function readSingleFile(bytes:Buffer,name:string,region:ReadingRegion|unde
    if(result.partial){partial=result.partial;return;}
    if(result.pageReading){
     const {page,reading}=result.pageReading as {page:number;reading:Reading};
-    if(pageStore&&cacheableReading(reading))writes=writes.then(async()=>{
-     await pageStore.run('INSERT INTO reading_pages(original_hash,reader_fingerprint,page,reading,created) VALUES(?,?,?,?,?) ON CONFLICT(original_hash,reader_fingerprint,page) DO NOTHING',originalHash,pageFingerprint,page,JSON.stringify(reading),new Date().toISOString());
+    if(pageStore&&(reading.pageAttempt||cacheableReading(reading)))writes=writes.then(async()=>{
+     await saveReadingPage(pageStore,originalHash,pageFingerprint,page,reading);
     }).catch(()=>{saveFailed=true;});
     return;
    }
@@ -179,11 +180,11 @@ function readingCache() {
  return cache;
 }
 function cachedReading(key:string):Reading|undefined {
- try{const row=readingCache()?.prepare("SELECT reading FROM readings WHERE key=? AND fingerprint=?").get(key,fingerprint) as any;return row?JSON.parse(row.reading):undefined;}
+ try{const row=readingCache()?.prepare("SELECT reading FROM readings WHERE key=? AND fingerprint=?").get(key,fingerprint) as any;if(!row)return undefined;const reading=JSON.parse(row.reading);return cacheableReading(reading)?reading:undefined;}
  catch{return undefined;}
 }
 function cacheableReading(reading:Reading) {
- return !reading.problem&&!reading.incomplete&&!reading.transient&&!reading.warnings?.some(w=>/indispon[íi]vel/i.test(w));
+ return reusableReading(reading);
 }
 function storeReading(key:string,reading:Reading) {
  if(!cacheableReading(reading))return;

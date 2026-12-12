@@ -43,3 +43,12 @@ test('origem por página permite retentar apenas a página do campo em PDF longo
  assert.equal(deferred.targetedAttempts.at(-1).outcome,'deferred');assert.deepEqual(deferred.fields,old.fields);
  assert.equal(targetedReadingTargets('Contrato.png',deferred,[{field:'cnpj',status:'missing',source:'Contrato.png'}]).length,1);
  });
+
+test('conflitos de referência e nome comercial não são enviados de novo ao OCR',()=>{
+ for(const code of ['reference_trade_name','reference_name_typo','reference_conflict','name_contained','conflicting_values','invalid_identifier'])assert.deepEqual(targetedReadingTargets('Contrato.png',reading,[{field:'razaoSocial',status:'review',reviewReason:{code}}]),[]);
+ assert.equal(targetedReadingTargets('Contrato.png',reading,[{field:'cnpj',status:'review',reviewReason:{code:'uncertain_reading'}}]).length,1);
+});
+test('timeout na releitura preserva evidência e permite nova tentativa em outro lote',()=>{
+ const comparisons=[{field:'cnpj',status:'missing',source:'Contrato.png'}];const target=targetedReadingTargets('Contrato.png',reading,comparisons)[0];
+ const next=mergeTargetedReading(reading,{problem:'Tempo limite excedido'},target);assert.deepEqual(next.fields,reading.fields);assert.equal(next.targetedAttempts.at(-1).outcome,'deferred');assert.equal(targetedReadingTargets('Contrato.png',next,comparisons).length,1);
+});

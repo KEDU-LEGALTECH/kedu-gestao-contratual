@@ -1,5 +1,5 @@
 {
-  "tag": "v59-protected-reading-writes",
+  "tag": "v60-ocr-page-recovery",
   "files": {
     "server/assisted-visual-evidence.ts": "452fd0e18568c5b2aa08a5b7c3c2aa1ea89353c0ebf2052d5b327308c64372ef",
     "server/attachment-analysis.ts": "fb74dee336224ec2b5729f831701843a2b9a7f4ea1367f848763b8aac3fe19cf",
@@ -10,7 +10,7 @@
     "server/comparison-sources.ts": "3fb5f9bd96b955433719033c4f016a42f94cc67225588f85a3933560b6bfb443",
     "server/contextual-layout-fields.ts": "cf59e0b8f953d87cb3539211d7319c05c6227f8cc7a1f00faab6a60ef812deff",
     "server/contract-parties.ts": "36b2820fbcb4b96cdfbd26ccd8f145782cbd5274c874c3d377484f7019c6ddb2",
-    "server/contract-processing.ts": "699248c0e7131fb635fcae9889a03a353d111ebf97fabacbb10ed962af9f5a15",
+    "server/contract-processing.ts": "af0ea6e49dd4bd43fd05abbcf800181f4b5085aa50cc0f7cf925e6fe3fd12d2c",
     "server/contract-reading-scope.ts": "eed6dcd0dac19bf6ffb41adf5745148e657175e4db0fa92b6d5f62b1f7e6ac75",
     "server/document-evidence.ts": "b2016d1c133848b0cfd18742f57b7ed29961520c3b2c9f2cf03dad1085ab0cb8",
     "server/explicit-contract-total.ts": "ab428f3ba937f0184ddd2ee9fcad2ffaa8111260bc92ebab510e3c5ca08874f8",
@@ -18,6 +18,7 @@
     "server/glpi-analysis.ts": "6f8c18375feaa32b599ebaf5a4df378756e71cc239bf8851974f1725d2cbab0a",
     "server/guided-confirmation.ts": "b7157ede8327b445826eaec6cb24da64d94fce61c12e9853940ff94818be5402",
     "server/identity-evidence.ts": "6d51bd76f76a7e4e36f95c70382b43b3b719484c1f2735f5c63aa34b1df57d88",
+    "server/pdf-page-recovery.ts": "11d3d1b1a1c7db74b02750fb27755f5026e96b5761b1003684ef56abc66bc6e9",
     "server/processing-extract.ts": "9b4cf23e6119ff055313517040951a78d658ad5d9b3ecfc17ff73cca285183f0",
     "server/processing-status.ts": "ea4eb12b80cc33c2ec9ee08e6a311a460b0d933db711e1facd2f71d9f6f6a236",
     "server/qualification-reading.ts": "159304734e38f70802a9a107476ef0e3e8726bca40b06ab1d813175db4af620d",
