@@ -48,3 +48,11 @@ test("não escolhe taxa histórica, capital social, prazo operado ou alternativa
 test("valores repetidos são deduplicados e divergências continuam visíveis",()=>{
  assert.deepEqual(fieldsFromLines(["Taxa Kedu: 9%","Taxa Kedu: 9,00%","Taxa Kedu: 11%"]),{remuneracao:["9,00%","11,00%"]});
 });
+
+
+test('conta pontuada preserva os dígitos e não é descartada como artefato de leitura',async()=>{
+ const {plausibleFieldValue}=await import('../server/field-plausibility.js');
+ for(const value of ['123.456-7','63.123456-7','000.012.345-X'])assert.equal(plausibleFieldValue('conta',value),true,value);
+ for(const value of ['12..345-6','.12345-6','12345.-6','123/456-7','123.456,78','123.456-8 mais texto','12345678901234567.8'])assert.equal(plausibleFieldValue('conta',value),false,value);
+ const f=fieldsFromLines(['Dados bancários','Conta corrente: 63.123456-7']);assert.ok(f.conta?.length);assert.equal(sameRequestedValue('conta',f.conta[0],'631234567'),true);assert.equal(sameRequestedValue('conta',f.conta[0],'631234568'),false);
+});

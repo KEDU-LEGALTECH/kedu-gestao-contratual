@@ -109,7 +109,7 @@ test('trabalho concluído só reabre explicitamente para uma nova releitura dire
  });
 
 test('reserva esgotada só encerra após confirmar ausência de alvos e de arquivos pendentes',async()=>{
- const db=new DatabaseSync(':memory:');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
+ const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
  db.exec('CREATE TABLE processing_files(demand_id TEXT,ticket_hash TEXT,document_id TEXT,extracted TEXT)');
  let time=1000;const q=new ReadingJobQueue(db,()=>time,60000);
  try{
@@ -154,4 +154,48 @@ test('nova revisão não retoma tarefa enquanto outro worker ainda a possui',asy
  db.exec('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE processing_files(demand_id TEXT,ticket_hash TEXT,document_id TEXT,extracted TEXT)');
  const q=new ReadingJobQueue(db,()=>1000,60000);
  try{await q.enqueue('d','hash',true,false,true,true);await q.claim(true);const newer=new ReadingJobQueue(db,()=>1000,60000,'new');await newer.enqueue('d','hash',true,false,true,true);assert.equal((db.prepare('SELECT state FROM reading_jobs').get() as any).state,'running');assert.equal((db.prepare('SELECT COUNT(*) AS n FROM settings').get() as any).n,0);}finally{db.close();}
+});
+
+
+test('falha antiga só encerra com recuperação verificada, preservando tentativas e motivo no histórico',async()=>{
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
+ db.exec('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE processing_files(demand_id TEXT,ticket_hash TEXT,document_id TEXT,extracted TEXT)');
+ let time=1000;const q=new ReadingJobQueue(db,()=>time,60000);
+ try{
+  await q.enqueue('legacy','hash');
+  for(let i=0;i<3;i++){const job=(await q.claim())!;await q.finish(job,'retry','arquivo sem texto na tentativa antiga');time+=40*60000;}
+  await q.settleIdle('legacy','hash');assert.equal((db.prepare('SELECT state FROM reading_jobs').get() as any).state,'exhausted');
+  db.prepare('INSERT INTO processing_files VALUES(?,?,?,?)').run('legacy','hash','7','{"pendingPages":[2]}');
+  await q.settleIdle('legacy','hash',true);assert.equal((db.prepare('SELECT state FROM reading_jobs').get() as any).state,'exhausted');
+  assert.equal((db.prepare('SELECT count(*) n FROM settings').get() as any).n,0);
+  db.prepare('UPDATE processing_files SET extracted=?').run('{"text":"Contrato integralmente recuperado","pendingPages":[]}');
+  await q.settleIdle('legacy','hash',true);
+  const job=db.prepare('SELECT * FROM reading_jobs').get() as any;assert.equal(job.state,'done');assert.equal(job.attempts,3);assert.equal(job.last_error,'');
+  const archived=JSON.parse((db.prepare('SELECT value FROM settings').get() as any).value);assert.equal(archived.previous.state,'exhausted');assert.equal(archived.previous.attempts,3);assert.equal(archived.previous.last_error,'arquivo sem texto na tentativa antiga');
+  await q.settleIdle('legacy','hash',true);assert.equal((db.prepare('SELECT count(*) n FROM settings').get() as any).n,1,'reconciliar novamente não duplica o histórico');
+ }finally{db.close();}
+});
+
+test('reconciliação não toma tarefa em execução nem descarta pendência da correção vigente',async()=>{
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
+ db.exec('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE processing_files(demand_id TEXT,ticket_hash TEXT,document_id TEXT,extracted TEXT)');
+ const q=new ReadingJobQueue(db,()=>1000,60000);
+ try{await q.enqueue('d','hash');const job=(await q.claim())!;await q.settleIdle('d','hash',true);assert.equal((db.prepare('SELECT state FROM reading_jobs').get() as any).state,'running');
+  await q.finish(job,'retry');db.prepare('INSERT INTO processing_files VALUES(?,?,?,?)').run('d','hash:correction:1','7','{"awaitingOcr":true}');
+  await q.settleIdle('d','hash',true);assert.equal((db.prepare('SELECT state FROM reading_jobs').get() as any).state,'retry');
+ }finally{db.close();}
+});
+
+
+test('identificação inicial esgotada é entregue ao worker uma vez com histórico preservado',async()=>{
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
+ db.exec('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE processing_files(demand_id TEXT,ticket_hash TEXT,document_id TEXT,extracted TEXT)');
+ let time=1000;const q=new ReadingJobQueue(db,()=>time,60000);
+ try{
+  await q.enqueue('initial','hash');for(let i=0;i<3;i++){const j=(await q.claim())!;await q.finish(j,'retry','identificação sem campos');time+=40*60000;}
+  db.prepare('INSERT INTO processing_files VALUES(?,?,?,?)').run('initial','hash','7','{"triageOnly":true,"text":"Identificação inicial"}');
+  await q.enqueue('initial','hash',false,true,true);const archive=JSON.parse((db.prepare('SELECT value FROM settings').get() as any).value);assert.equal(archive.previous.attempts,3);assert.equal(archive.previous.last_error,'identificação sem campos');assert.equal((db.prepare('SELECT state FROM reading_jobs').get() as any).state,'queued');
+  assert.equal(await q.claim(false,true),undefined,'API não consome a reserva');const job=(await q.claim(true))!;assert.equal(job.demand_id,'initial');assert.equal(job.attempts,1);await q.finish(job,'retry','sem avanço');
+  await q.enqueue('initial','hash',false,true,true);assert.equal((db.prepare('SELECT attempts FROM reading_jobs').get() as any).attempts,1);assert.equal((db.prepare('SELECT count(*) n FROM settings').get() as any).n,1);
+ }finally{db.close();}
 });

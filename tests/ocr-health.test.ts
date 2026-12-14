@@ -14,10 +14,10 @@ test('monitor diferencia atraso, heartbeat sem progresso, horário, pausa e fila
 });
 test('monitor considera somente versões atuais, substituições e demandas autorizadas; heartbeat não altera avanço',async()=>{
  const db=new DatabaseSync(':memory:'),sql=sqliteSql(db);
- db.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE demands(id TEXT PRIMARY KEY,glpi_id TEXT,stage TEXT);CREATE TABLE glpi_tickets(external_id TEXT,hash TEXT,status TEXT,mode TEXT);CREATE TABLE processing_files(demand_id TEXT,document_id TEXT,ticket_hash TEXT,extracted TEXT,bytes BLOB,bytes_size INTEGER,created TEXT);CREATE TABLE reading_jobs(demand_id TEXT,ticket_hash TEXT,state TEXT,last_error TEXT,updated INTEGER)");
+ db.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE demands(id TEXT PRIMARY KEY,glpi_id TEXT,stage TEXT);CREATE TABLE glpi_tickets(external_id TEXT,hash TEXT,status TEXT,mode TEXT);CREATE TABLE processing_files(demand_id TEXT,document_id TEXT,ticket_hash TEXT,extracted TEXT,bytes BLOB,bytes_size INTEGER,created TEXT,name TEXT);CREATE TABLE reading_jobs(demand_id TEXT,ticket_hash TEXT,state TEXT,last_error TEXT,updated INTEGER)");
  try{
   for(const id of ['a','b','closed']){await sql.run('INSERT INTO demands VALUES(?,?,?)',id,id,'Recebido');await sql.run('INSERT INTO glpi_tickets VALUES(?,?,?,?)',id,'hash',id==='closed'?'6':'2','real');}
-  for(const [id,hash,extracted] of [['a','hash','{"awaitingOcr":true}'],['a','hash:correction:1','{}'],['b','hash','{"incomplete":true}'],['closed','hash','{"awaitingOcr":true}']])await sql.run('INSERT INTO processing_files VALUES(?,?,?,?,?,?,?)',id,'7',hash,extracted,Buffer.from('synthetic'),0,'2026-12-09T10:00:00Z');
+  for(const [id,hash,extracted] of [['a','hash','{"awaitingOcr":true}'],['a','hash:correction:1','{}'],['b','hash','{"incomplete":true}'],['closed','hash','{"awaitingOcr":true}']])await sql.run('INSERT INTO processing_files VALUES(?,?,?,?,?,?,?,?)',id,'7',hash,extracted,Buffer.from('synthetic'),0,'2026-12-09T10:00:00Z','Contrato.pdf');
   await sql.run("INSERT INTO reading_jobs VALUES('a','hash','queued','ocr-worker:targeted-fields',?)",at('10:00:00'));
   const work=await pendingOcrWork(sql);assert.deepEqual(work.map(w=>w.kind).sort(),['file','targeted']);
   await recordOcrMonitor(sql,'started','2026-12-09T10:15:00Z');assert.equal(JSON.parse((await sql.one("SELECT value FROM settings WHERE key='ocrMonitor:v1'")).value).lastProgressAt,undefined,'iniciar não significa avançar');await recordOcrMonitor(sql,'progress','2026-12-09T10:20:00Z');await recordOcrMonitor(sql,'heartbeat','2026-12-09T13:00:00Z');
@@ -28,4 +28,15 @@ test('monitor considera somente versões atuais, substituições e demandas auto
 
 test('lote atrasado em execução fora da janela não é apresentado como parado',()=>{
  const now=Date.parse('2026-12-12T03:30:00Z');const h=ocrHealth({outcome:'running',lastHeartbeatAt:new Date(now-60000).toISOString(),lastProgressAt:new Date(now-120000).toISOString()},1,false,now-3600000,now);assert.equal(h.state,'waiting');assert.match(h.message,/em execução/);
+});
+
+
+test('identificação inicial inconclusiva aparece na fila; apoio identificado e versões antigas não entram',async()=>{
+ const db=new DatabaseSync(':memory:'),sql=sqliteSql(db);
+ db.exec("CREATE TABLE demands(id TEXT,glpi_id TEXT,stage TEXT);CREATE TABLE glpi_tickets(external_id TEXT,hash TEXT,status TEXT,mode TEXT);CREATE TABLE processing_files(demand_id TEXT,document_id TEXT,ticket_hash TEXT,extracted TEXT,bytes BLOB,bytes_size INTEGER,created TEXT,name TEXT);CREATE TABLE reading_jobs(demand_id TEXT,ticket_hash TEXT,state TEXT,last_error TEXT,updated INTEGER)");
+ try{
+  for(const id of ['initial','support','closed','previous']){await sql.run('INSERT INTO demands VALUES(?,?,?)',id,id,'Recebido');await sql.run('INSERT INTO glpi_tickets VALUES(?,?,?,?)',id,'hash',id==='closed'?'6':'2','real');}
+  for(const id of ['initial','support','closed','previous'])await sql.run('INSERT INTO processing_files VALUES(?,?,?,?,?,?,?,?)',id,'7',id==='previous'?'old-hash':'hash',JSON.stringify({triageOnly:true,text:id==='support'?'Comprovante de inscrição e de situação cadastral. Cadastro Nacional da Pessoa Jurídica.':'Documento recebido; identificação inconclusiva.',fields:{},pages:3}),Buffer.from('fixture'),0,'2026-12-14T12:00:00Z',id==='support'?'Cartão CNPJ.pdf':'anexo.pdf');
+  const work=await pendingOcrWork(sql);assert.deepEqual(work.map(w=>w.demand_id),['initial']);assert.equal('extracted' in work[0],false,'texto documental não entra no monitor');
+ }finally{db.close();}
 });

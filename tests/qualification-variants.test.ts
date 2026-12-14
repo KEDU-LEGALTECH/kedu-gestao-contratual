@@ -24,3 +24,13 @@ test("cidade separada por travessão, pessoa física com CPF na mesma linha e co
   const constitutivo = { extracted: JSON.stringify({ text: "Primeira alteração e consolidação. As sócias resolvem alterar o endereço da sede da sociedade para a Rua Furnas, nº 24." }), byteLength: 100 };
   assert.equal(contractReadingScope("Documento Constitutivo e Alterações.pdf", constitutivo).kind, "support");
 });
+
+
+test('qualificação cadastral e pessoa jurídica sem verbo mantêm nome e CNPJ independentes do GLPI',()=>{
+ const a=extractQualifiedParties('PARTES: ESCOLA EXEMPLO LTDA, devidamente cadastrada no CNPJ sob o nº 11.444.777/0001-61, com sede na Rua Exemplo, nº 10.');
+ assert.equal(a[0].name,'ESCOLA EXEMPLO LTDA');assert.equal(a[0].cnpj,'11.444.777/0001-61');
+ const b=extractQualifiedParties('CONTRATADA: ESCOLA EXEMPLO - ME, neste ato pessoa jurídica de direito privado, CNPJ nº 11.444.777/0001-61, com sede na Rua Exemplo, nº 10.');
+ assert.equal(b[0].name,'ESCOLA EXEMPLO - ME');assert.equal(b[0].cnpj,'11.444.777/0001-61');
+ assert.deepEqual(extractQualifiedParties('A cláusula menciona um cadastro no CNPJ 11.444.777/0001-61 como exemplo.'),[]);
+ assert.equal(extractQualifiedParties('ESCOLA EXEMPLO LTDA, cadastrada no CNPJ 11.444.777/0001-62.').length,0);
+});

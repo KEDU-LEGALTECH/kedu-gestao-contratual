@@ -24,6 +24,8 @@ export function plausibleFieldValue(key:string,value:string) {
  if(key==='cnpj')return /^[\d.\/\-\s]+$/.test(v)&&(v.replace(/\D/g,'').length===11?validCpf(v):validCnpj(v));
  if(key==='representanteCpf')return validCpf(v);
  if(key==='documentoTitular'){const d=v.replace(/\D/g,'');return /^[\d.\/\-\s]+$/.test(v)&&(d.length===11?validCpf(d):d.length===14&&validCnpj(d));}
+ // Dots group a bank account identifier; they are not a decimal separator.
+ if(key==='conta'&&/^\d+(?:\.\d+)+(?:-[\dXx])?$/.test(v))return shapes.conta.test(v.replaceAll('.',''));
  if(shapes[key])return shapes[key].test(v);
  if(['razaoSocial','nomeFantasia','titularConta','representanteNome','cidade','bairro','rua'].includes(key))return /\p{L}{2}/u.test(v)&&v.length<=160;
  return true;
