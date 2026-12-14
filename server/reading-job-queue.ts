@@ -76,7 +76,7 @@ export class ReadingJobQueue {
   if(job.last_error?.startsWith(ocrOwner))reason=ocrOwner+reason;
   const advanced=progress!==undefined&&progress>(job.progress||0),attempts=advanced?0:temporary&&outcome==='retry'?Math.max(0,job.attempts-1):job.attempts;
   const state=outcome==='retry'&&attempts>=3?'exhausted':outcome;
-  const at=this.time(),due=at+10*60000*2**Math.max(0,attempts-1);
+  const at=this.time(),due=advanced?at:at+10*60000*2**Math.max(0,attempts-1);
   await this.sql.run("UPDATE reading_jobs SET state=?,attempts=?,progress=max(progress,?),available_at=?,owner=NULL,updated=?,last_error=? WHERE demand_id=? AND ticket_hash=? AND owner=? AND state='running'",state,attempts,progress||0,due,at,reason.slice(0,1000),job.demand_id,job.ticket_hash,this.owner);
  }
 }

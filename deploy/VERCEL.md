@@ -392,3 +392,7 @@ nem arquivos pendentes. Isso não resolve ambiguidades do GLPI nem aprova confer
 A dependência de tipos do Node acompanha a função em produção para evitar TS2688 na
 compilação posterior ao build da interface. Não muda a versão do Node ou o plano Vercel.
 Nenhum serviço pago ou acionamento de reserva na Vercel é habilitado por esta alteração.
+
+Progresso confirmado permite retomar a tarefa dentro do mesmo lote de dez minutos,
+sem a espera de dez minutos entre páginas. Sem avanço, continuam valendo o backoff
+e o limite de tentativas; não há aumento na duração máxima ou no número de lotes.

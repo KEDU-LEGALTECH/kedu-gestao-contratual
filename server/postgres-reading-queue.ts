@@ -50,7 +50,7 @@ export class PostgresReadingQueue {
     const attempts = progress > job.progress ? 0 : temporary && outcome === "retry" ? Math.max(0,job.attempts-1) : job.attempts;
     const state = outcome === "retry" && attempts >= 3 ? "exhausted" : outcome;
     const now = this.time();
-    const due = now + 600000 * 2 ** Math.max(0, attempts-1);
+    const due = progress > job.progress ? now : now + 600000 * 2 ** Math.max(0, attempts-1);
     const [finished] = await this.sql`UPDATE reading_jobs SET state=${state},attempts=${attempts},
       progress=greatest(progress,${progress}),available_at=${due},owner=NULL,updated=${now},last_error=${reason.slice(0,1000)}
       WHERE demand_id=${job.demand_id} AND ticket_hash=${job.ticket_hash} AND owner=${this.owner} AND state='running'
