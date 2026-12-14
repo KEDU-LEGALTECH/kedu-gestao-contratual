@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { FileText, ExternalLink, TriangleAlert } from "lucide-react";
 import { documentConflicts } from "../shared/responsibility";
 import { TemplateViewer } from "./TemplateViewer";
+import "./official-templates.css";
 type Props = {
   data: any;
   can: (p: string) => boolean;
@@ -31,7 +32,7 @@ export function OfficialTemplates({ data, can, action, api, busy }: Props) {
         <h2>Modelos oficiais adaptados do Canva</h2>
         <span className="counter">{items.length}</span>
       </div>
-      <div className="filter-row"><label>Buscar modelo<input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Nome, tipo ou modalidade"/></label><label>Disponibilidade<select value={readiness} onChange={e=>setReadiness(e.target.value)}><option value="">Todas as versões</option><option value="ready">Homologadas e ativas</option><option value="pending">Aguardando homologação</option><option value="inactive">Inativas</option></select></label></div>
+      <div className="filter-row official-template-filters"><label>Buscar modelo<input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Nome, tipo ou modalidade"/></label><label>Disponibilidade<select value={readiness} onChange={e=>setReadiness(e.target.value)}><option value="">Todas as versões</option><option value="ready">Homologadas e ativas</option><option value="pending">Aguardando homologação</option><option value="inactive">Inativas</option></select></label></div>
       <p className="muted">{items.filter(t=>t.homologated_at&&!t.inactive).length} versão(ões) homologada(s) e ativa(s) · {items.filter(t=>!t.homologated_at&&!t.inactive).length} pendente(s). “Oficial” indica a fonte, não a aprovação desta versão.</p>
       <details><summary>Como usar e homologar os modelos</summary><p className="muted">
         Baixe o DOCX editável para abrir no Word ou importar no Google Docs (Arquivo → Abrir → Fazer upload). Os arquivos contêm campos de preenchimento; depois de editar no Docs, baixe em Microsoft Word (.docx) e envie a nova versão para conferência.

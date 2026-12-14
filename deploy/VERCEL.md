@@ -389,8 +389,12 @@ atravessa mudanças no agendamento; páginas concluídas continuam reutilizávei
 Reservas esgotadas de releitura só são encerradas pelo scanner quando não há mais alvos
 nem arquivos pendentes. Isso não resolve ambiguidades do GLPI nem aprova conferências.
 
-A dependência de tipos do Node acompanha a função em produção para evitar TS2688 na
-compilação posterior ao build da interface. Não muda a versão do Node ou o plano Vercel.
+A dependência de tipos do Node acompanha a função em produção. Além da instalação,
+o tsconfig fixa typeRoots em ./node_modules/@types: com TypeScript 7, a Vercel compila
+a função usando um tsconfig temporário fora do projeto e a busca padrão pode gerar
+TS2688 mesmo com @types/node instalado. O teste tests/vercel-typescript.test.ts
+reproduz essa compilação sem iniciar o servidor ou acessar o banco. A checagem estrita
+do build principal continua ativa. Não muda a versão do Node ou o plano Vercel.
 Nenhum serviço pago ou acionamento de reserva na Vercel é habilitado por esta alteração.
 
 Progresso confirmado permite retomar a tarefa dentro do mesmo lote de dez minutos,
