@@ -374,3 +374,25 @@ para evitar builds da Vercel nesta revisão. Nenhum plano, limite compartilhado,
 instância, API paga ou configuração de outro projeto é alterado. A eficácia no
 saldo real da fila deve ser medida após merge e execução; os testes sintéticos
 não comprovam leitura completa dos documentos reais nem aprovação jurídica.
+
+
+### Recuperação final de páginas e reservas de releitura
+
+Páginas sem texto só completam a cobertura sem OCR quando a renderização integral é
+uniformemente branca (todos os pixels brancos). Resultado vazio do OCR, baixa confiança
+ou pouco contraste não comprovam página em branco. O registro por página preserva o
+método e não cria campos ou aprovação.
+
+Páginas com tentativa anterior podem usar até 100 segundos, sempre limitados pelo prazo
+já existente do arquivo e do lote. O histórico de falha da mesma versão do leitor
+atravessa mudanças no agendamento; páginas concluídas continuam reutilizáveis.
+Reservas esgotadas de releitura só são encerradas pelo scanner quando não há mais alvos
+nem arquivos pendentes. Isso não resolve ambiguidades do GLPI nem aprova conferências.
+
+A dependência de tipos do Node acompanha a função em produção para evitar TS2688 na
+compilação posterior ao build da interface. Não muda a versão do Node ou o plano Vercel.
+Nenhum serviço pago ou acionamento de reserva na Vercel é habilitado por esta alteração.
+
+Progresso confirmado permite retomar a tarefa dentro do mesmo lote de dez minutos,
+sem a espera de dez minutos entre páginas. Sem avanço, continuam valendo o backoff
+e o limite de tentativas; não há aumento na duração máxima ou no número de lotes.

@@ -27,7 +27,7 @@ export function savedReadingPages(rows:{page:number;reading:string;reader_finger
   if(!reading||typeof reading!=='object')continue;
   const usable=reading.version===version&&reusableReading(reading);
   if(usable)saved[page]=reading;
-  else if(row.reader_fingerprint===fingerprint&&!reusableReading(saved[page]||{problem:'absent'})&&reading.pageAttempt)saved[page]=reading;
+  else if(reading.version===version&&!reusableReading(saved[page]||{problem:'absent'})&&reading.pageAttempt)saved[page]=reading;
  }
  return saved;
 }

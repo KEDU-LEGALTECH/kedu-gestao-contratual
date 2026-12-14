@@ -34,4 +34,4 @@ export function needsPdfOcr(text:string,ops:{fnArray:number[];argsArray:any[]},c
 }
 /** Finish useful pages and resume the rest; dividing by all pages can starve every OCR attempt. */
 // A real scanned page takes 18-28 s in PaddleOCR; 35 s made it time out and the file fell back to Tesseract.
-export function pdfPageBudget(remainingMs:number,registration=false){return Math.floor(Math.max(0,Math.min(registration?70000:60000,remainingMs)));}
+export function pdfPageBudget(remainingMs:number,registration=false,retry=false){return Math.floor(Math.max(0,Math.min(retry?100000:registration?70000:60000,remainingMs)));}

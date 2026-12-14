@@ -4,7 +4,7 @@ export function readingImage(blank=false) {
  if(!blank){x.fillStyle="black";x.font="40px Arial";x.fillText("CNPJ: 11.444.777/0001-61",40,80);x.fillText("Taxa de remuneracao: 11,84%",40,160);}
  return c;
 }
-export function readingPdf(scan=false, pageCount=1, genericCover=false) {
+export function readingPdf(scan=false, pageCount=1, genericCover=false, blankLast=false) {
  const stream=(value:Buffer)=>Buffer.concat([Buffer.from(`<< /Length ${value.length} >>\nstream\n`),value,Buffer.from("\nendstream")]);
  const body="BT /F1 16 Tf 50 700 Td (CONTRATO DE PRESTACAO DE SERVICOS) Tj 0 -30 Td (CNPJ: 11.444.777/0001-61) Tj 0 -30 Td (Taxa de remuneracao: 11,84%) Tj ET";
  const content=Buffer.from(scan?"q 600 0 0 160 0 500 cm /Im1 Do Q":genericCover?"BT /F1 16 Tf 50 700 Td (Documento recebido para avaliacao interna.) Tj 0 -30 Td (A identificacao do conteudo depende das paginas seguintes.) Tj ET":"BT /F1 16 Tf 50 700 Td (CNPJ: 11.444.777/0001-61) Tj 0 -30 Td (Taxa de remuneracao: 11,84%) Tj ET");
@@ -15,7 +15,8 @@ export function readingPdf(scan=false, pageCount=1, genericCover=false) {
   const pages=[3];
   for(let i=1;i<pageCount;i++){
    pages.push(objects.length+1);
-   if(genericCover){const contentId=objects.length+2;objects.push(Buffer.from(objects[2].toString().replace('/Contents 4 0 R',`/Contents ${contentId} 0 R`)),stream(Buffer.from(body)));}
+   if(blankLast&&i===pageCount-1){const contentId=objects.length+2;objects.push(Buffer.from(objects[2].toString().replace('/Contents 4 0 R',`/Contents ${contentId} 0 R`)),stream(Buffer.alloc(0)));}
+   else if(genericCover){const contentId=objects.length+2;objects.push(Buffer.from(objects[2].toString().replace('/Contents 4 0 R',`/Contents ${contentId} 0 R`)),stream(Buffer.from(body)));}
    else objects.push(objects[2]);
   }
   objects[1]=Buffer.from(`<< /Type /Pages /Kids [${pages.map(page=>page+" 0 R").join(" ")}] /Count ${pages.length} >>`);

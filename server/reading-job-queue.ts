@@ -54,7 +54,7 @@ export class ReadingJobQueue {
  }
  async settleIdle(demand:string,hash:string,targetedResolved=false){
   // Serialize with enqueue/claim so a new correction cannot lose its OCR reservation.
-  return this.serialized(()=>this.sql.run(`UPDATE reading_jobs AS j SET state='done',owner=NULL,updated=?,last_error='' WHERE demand_id=? AND ticket_hash=? AND state IN('queued','retry')
+  return this.serialized(()=>this.sql.run(`UPDATE reading_jobs AS j SET state='done',owner=NULL,updated=?,last_error='' WHERE demand_id=? AND ticket_hash=? AND (state IN('queued','retry') OR (state='exhausted' AND last_error='ocr-worker:targeted-fields'))
    AND (last_error<>'ocr-worker:targeted-fields' OR ?=1) AND (last_error NOT LIKE 'ocr-worker:%' OR NOT EXISTS(SELECT 1 FROM processing_files f WHERE f.demand_id=j.demand_id AND ${currentReadingFileSql()} AND ${awaitingOcrSql(this.sql.dialect)}))`,this.time(),demand,hash,targetedResolved?1:0));
  }
  claim(deferredOcrOnly=false,apiOnly=false):Promise<Job|undefined> {
@@ -76,7 +76,7 @@ export class ReadingJobQueue {
   if(job.last_error?.startsWith(ocrOwner))reason=ocrOwner+reason;
   const advanced=progress!==undefined&&progress>(job.progress||0),attempts=advanced?0:temporary&&outcome==='retry'?Math.max(0,job.attempts-1):job.attempts;
   const state=outcome==='retry'&&attempts>=3?'exhausted':outcome;
-  const at=this.time(),due=at+10*60000*2**Math.max(0,attempts-1);
+  const at=this.time(),due=advanced?at:at+10*60000*2**Math.max(0,attempts-1);
   await this.sql.run("UPDATE reading_jobs SET state=?,attempts=?,progress=max(progress,?),available_at=?,owner=NULL,updated=?,last_error=? WHERE demand_id=? AND ticket_hash=? AND owner=? AND state='running'",state,attempts,progress||0,due,at,reason.slice(0,1000),job.demand_id,job.ticket_hash,this.owner);
  }
 }

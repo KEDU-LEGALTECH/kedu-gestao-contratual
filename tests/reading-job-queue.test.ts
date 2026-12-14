@@ -107,3 +107,30 @@ test('trabalho concluído só reabre explicitamente para uma nova releitura dire
  let time=0;const q=new ReadingJobQueue(db,()=>time,60000);
  try{await q.enqueue('d','hash',false,true,true);const j=(await q.claim(true))!;db.exec("UPDATE processing_files SET extracted='{}'");await q.finish(j,'retry','targeted-fields');time+=600000;assert.equal((await q.claim(true))?.last_error,'ocr-worker:targeted-fields');}finally{db.close();}
  });
+
+test('reserva esgotada só encerra após confirmar ausência de alvos e de arquivos pendentes',async()=>{
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
+ db.exec('CREATE TABLE processing_files(demand_id TEXT,ticket_hash TEXT,document_id TEXT,extracted TEXT)');
+ let time=1000;const q=new ReadingJobQueue(db,()=>time,60000);
+ try{
+  await q.enqueue('d','hash',true,false,true,true);
+  for(let i=0;i<3;i++){const job=(await q.claim(true))!;await q.finish(job,'retry','targeted-fields');time+=40*60000;}
+  await q.settleIdle('d','hash',false);assert.equal((db.prepare('SELECT state FROM reading_jobs').get() as any).state,'exhausted');
+  db.prepare('INSERT INTO processing_files VALUES(?,?,?,?)').run('d','hash','7','{"incomplete":true}');
+  await q.settleIdle('d','hash',true);assert.equal((db.prepare('SELECT state FROM reading_jobs').get() as any).state,'exhausted');
+  db.prepare('UPDATE processing_files SET extracted=?').run('{"incomplete":false}');
+  await q.settleIdle('d','hash',true);assert.equal((db.prepare('SELECT state FROM reading_jobs').get() as any).state,'done');
+ }finally{db.close();}
+});
+
+test('progresso de páginas permite continuação no mesmo lote; repetição sem avanço mantém espera',async()=>{
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
+ db.exec('CREATE TABLE processing_files(demand_id TEXT,ticket_hash TEXT,document_id TEXT,extracted TEXT)');
+ let time=1000;const q=new ReadingJobQueue(db,()=>time,60000);
+ try{
+  await q.enqueue('d','hash');const first=(await q.claim())!;await q.finish(first,'retry','paginas pendentes',4);
+  const continued=(await q.claim())!;assert.ok(continued,'não espera dez minutos quando páginas novas foram salvas');assert.equal(continued.attempts,1);assert.equal(continued.progress,4);
+  await q.finish(continued,'retry','sem avanço',4);assert.equal(await q.claim(),undefined,'sem progresso conserva o backoff');
+  time+=600001;assert.ok(await q.claim());
+ }finally{db.close();}
+});

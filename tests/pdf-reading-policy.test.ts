@@ -28,3 +28,5 @@ test('small repeated logos and masks do not trigger OCR; large and unknown repet
  assert.equal(needsPdfOcr(text,{fnArray:[8],argsArray:[[[{transform:[20,0,0,20,0,0]}]]]},grouped,480000),false);
  assert.equal(needsPdfOcr(text,{fnArray:[8],argsArray:[[[{transform:[600,0,0,800,0,0]}]]]},grouped,480000),true);
 });
+
+test('página em recuperação ganha tempo sem ultrapassar o prazo do lote',()=>{assert.equal(pdfPageBudget(140000,false,true),100000);assert.equal(pdfPageBudget(12000,false,true),12000);});

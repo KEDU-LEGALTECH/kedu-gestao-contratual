@@ -215,7 +215,7 @@ async function pdf(bytes:Buffer,progress?:(reading:Reading)=>void,nativeOnly=fal
    }
   };
   for(let index=0;index<pendingPages.length;index++){
-   const n=pendingPages[index],registrationPage=/cart[aã]o|cnpj/i.test(name)||/cadastro nacional|comprovante de inscri|situa[çc][ãa]o cadastral/i.test(digitalTexts[pendingPages[index]-1]||''),budget=pdfPageBudget(deadline-Date.now(),registrationPage);
+   const n=pendingPages[index],registrationPage=/cart[aã]o|cnpj/i.test(name)||/cadastro nacional|comprovante de inscri|situa[çc][ãa]o cadastral/i.test(digitalTexts[pendingPages[index]-1]||''),budget=pdfPageBudget(deadline-Date.now(),registrationPage,!!options.savedPages?.[n]?.pageAttempt);
    const cached=options.savedPages?options.savedPages[n]:cachedPdfPage(originalHash,n);
    if(cached&&reusableReading(cached)){
     Object.assign(fieldConfidence,cached.fieldConfidence||{});
@@ -242,7 +242,15 @@ async function pdf(bytes:Buffer,progress?:(reading:Reading)=>void,nativeOnly=fal
     await page.render({canvas:canvas as any,canvasContext:canvas.getContext("2d") as any,viewport}).promise;
     if(!active)throw Error('Leitura cancelada.');
     const png=canvas.toBuffer('image/png');
-    const paddle=await recognizeWithPaddle(png,Math.min(50000,budget*.8));
+    // Only a fully rendered, uniformly white page is complete without OCR.
+    // Do not infer blankness from an empty OCR result or a low average contrast.
+    const pixels=await sharp(png).flatten({background:'white'}).grayscale().stats();
+    if(!digitalTexts[n-1].trim()&&pixels.channels[0].min===255&&pixels.channels[0].stdev===0){
+     const blank:Reading={version:readerVersion,text:'',fields:{},problem:'',method:'P\u00e1gina PDF em branco \u2014 verificada por renderiza\u00e7\u00e3o integral',needsReview:false,pages:1};
+     completedPages.add(n);if(options.savePage)options.savePage(n,blank);else storePdfPage(originalHash,n,blank);
+     warnings.push(`P\u00e1gina ${n}: renderiza\u00e7\u00e3o integral sem conte\u00fado vis\u00edvel.`);return;
+    }
+    const paddle=await recognizeWithPaddle(png,Math.min(retry?85000:50000,budget*.85));
     if(!active)throw Error('Leitura cancelada.');
     const combined=paddle?combineOcrFields({},[],paddle):null;
     const confident=paddle&&paddle.passes.every(pass=>pass.filter(b=>b.confidence>=85).map(b=>b.text).join(' ').length>=80);

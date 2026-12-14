@@ -23,3 +23,17 @@ test('PDF sintético retoma página falha e reutiliza a página boa sem modifica
  const result=await readDocument(bytes,'contrato.pdf',undefined,false,{savedPages:{1:failedPage(undefined,'timeout'),2:good} as any,savePage:(page)=>writes.push(page)});
  assert.deepEqual(result.completedPages,[1,2]);assert.deepEqual(result.pendingPages,[]);assert.equal(result.incomplete,false);assert.deepEqual(writes,[1]);assert.deepEqual(bytes,original);assert.ok(result.fields.cnpj.includes('11.444.777/0001-61'));
 });
+
+test('página integralmente branca completa a cobertura sem fabricar texto ou campos',async()=>{
+ const bytes=readingPdf(false,2,false,true),original=Buffer.from(bytes),saved:any={};
+ const reading=await readDocument(bytes,'contrato.pdf',undefined,false,{savePage:(page,r)=>saved[page]=r});
+ assert.deepEqual(reading.completedPages,[1,2]);assert.deepEqual(reading.pendingPages,[]);assert.equal(reading.incomplete,false);
+ assert.equal(saved[2].text,'');assert.deepEqual(saved[2].fields,{});assert.equal(reusableReading(saved[2]),true);
+ assert.match(saved[2].method,/renderização integral/);assert.deepEqual(bytes,original);
+});
+
+test('histórico de tempo limite atravessa mudanças de agendamento sem virar evidência',()=>{
+ const failure=failedPage(undefined,'timeout');const saved=savedReadingPages([{page:12,reader_fingerprint:'anterior',reading:JSON.stringify(failure)}],'novo',4);
+ assert.equal(saved[12].pageAttempt.reason,'timeout');assert.equal(reusableReading(saved[12]),false);
+ assert.equal(savedReadingPages([{page:12,reader_fingerprint:'anterior',reading:JSON.stringify({...failure,version:3})}],'novo',4)[12],undefined);
+});
