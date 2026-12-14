@@ -1,8 +1,8 @@
 # Publicação na Vercel
 
-Tudo roda na Vercel, sem máquina ligada. O portal usa a função `api/index.ts` na região **`yul1` (Montréal)**, a mesma do Supabase (`ca-central-1`): cada consulta ao banco leva cerca de 1 ms (deste computador, cerca de 125 ms). As telas (`dist/`) são publicadas como site estático.
+O portal roda na Vercel, com a funcao `api/index.ts` na regiao `yul1` e as telas estaticas em `dist/`. O OCR roda separadamente no workflow protegido do GitHub Actions; nao depende de manter este computador ligado.
 
-**Plano: gratuito (Hobby).** O `vercel.json` respeita os limites dele: funções de até 300 s e nenhum Vercel Cron (no gratuito ele roda só uma vez por dia). Os termos do plano gratuito são para uso não comercial e a Vercel pode suspender o projeto; os dados ficam no Supabase, então o mesmo portal pode voltar a rodar em outro lugar só com configuração (`npm start` com as mesmas variáveis).
+A configuracao usa funcoes com limite de 300 segundos e nenhum Vercel Cron. O plano e os limites de faturamento pertencem a conta de hospedagem e podem ser compartilhados com outros projetos; este guia nao solicita mudanca de plano ou desses limites.
 
 O trabalho em segundo plano não fica rodando: o **agendador do próprio Supabase** (`pg_cron`, incluído no plano) chama duas rotas, que fazem a parte vencida e terminam. Crie o agendamento com `deploy/supabase-cron.sql` depois do primeiro deploy, com o domínio de produção.
 
