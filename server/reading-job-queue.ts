@@ -54,7 +54,7 @@ export class ReadingJobQueue {
  }
  async settleIdle(demand:string,hash:string,targetedResolved=false){
   // Serialize with enqueue/claim so a new correction cannot lose its OCR reservation.
-  return this.serialized(()=>this.sql.run(`UPDATE reading_jobs AS j SET state='done',owner=NULL,updated=?,last_error='' WHERE demand_id=? AND ticket_hash=? AND state IN('queued','retry')
+  return this.serialized(()=>this.sql.run(`UPDATE reading_jobs AS j SET state='done',owner=NULL,updated=?,last_error='' WHERE demand_id=? AND ticket_hash=? AND (state IN('queued','retry') OR (state='exhausted' AND last_error='ocr-worker:targeted-fields'))
    AND (last_error<>'ocr-worker:targeted-fields' OR ?=1) AND (last_error NOT LIKE 'ocr-worker:%' OR NOT EXISTS(SELECT 1 FROM processing_files f WHERE f.demand_id=j.demand_id AND ${currentReadingFileSql()} AND ${awaitingOcrSql(this.sql.dialect)}))`,this.time(),demand,hash,targetedResolved?1:0));
  }
  claim(deferredOcrOnly=false,apiOnly=false):Promise<Job|undefined> {
