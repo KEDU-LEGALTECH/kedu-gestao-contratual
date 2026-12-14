@@ -35,3 +35,47 @@ test('worker encerra reserva de OCR sem alvo elegível e mantém a dúvida de re
  assert.equal((await sql.one("SELECT result FROM contract_processing WHERE demand_id='reference-only'")).result,result);
  const file=await sql.one("SELECT extracted,bytes FROM processing_files WHERE id='reference-file'");assert.equal(file.extracted,extracted);assert.deepEqual(Buffer.from(file.bytes),bytes);
 });
+
+
+test('worker reconcilia falha esgotada já recuperada sem reler nem alterar a conferência',async()=>{
+ const did='legacy-settled',hash='legacy-hash';
+ await sql.run("INSERT INTO demands(id,glpi_id,type,stage,priority,owner,due,data,created) VALUES(?,'44','Contrato de garantia','Recebido','Normal','u','','{}',?)",did,now());
+ const raw={externalId:'44',title:'Análise contratual',documents:[{id:'9',name:'Contrato.txt.pdf'}],documentsAvailable:true,followups:[],groups:[],status:'2'};
+ await sql.run("INSERT INTO glpi_tickets VALUES('44','real',?,'2',?,?,'{}','vinculado',?,?,?,NULL)",raw.title,hash,JSON.stringify(raw),did,now(),now());
+ const reading={version:4,text:'CONTRATO DE PRESTAÇÃO DE SERVIÇOS\nCONTRATANTE: ESCOLA EXEMPLO LTDA\nCláusula 1: serviços de gestão.',fields:{razaoSocial:['ESCOLA EXEMPLO LTDA']},pages:1,method:'Texto do PDF',needsReview:false};
+ const extracted=JSON.stringify(reading),bytes=Buffer.from('original preservado');
+ await sql.run('INSERT INTO processing_files(id,demand_id,document_id,ticket_hash,name,mime,bytes,extracted,problem,created) VALUES(?,?,?,?,?,?,?,?,?,?)','legacy-file',did,'9',hash,'Contrato.txt.pdf','application/pdf',bytes,extracted,'',now());
+ const {ensureProcessing,saveProcessingResult}=await import('../server/contract-processing.js');await ensureProcessing(did);const before=await saveProcessingResult(did);
+ await sql.run("INSERT INTO reading_jobs(demand_id,ticket_hash,state,attempts,available_at,updated,last_error) VALUES(?,?,'exhausted',3,0,0,'antiga leitura sem texto')",did,hash);
+ const failure={ticketHash:hash,at:now(),reason:'antiga leitura sem texto'};await sql.run('INSERT INTO settings VALUES(?,?)','readingFailure:'+did,JSON.stringify(failure));
+ await runReadingCycle(10000);
+ assert.equal((await sql.one('SELECT state FROM reading_jobs WHERE demand_id=?',did)).state,'done');
+ const archived=JSON.parse((await sql.one('SELECT value FROM settings WHERE key=?','readingSettlement:'+did+':'+hash+':0')).value);assert.equal(archived.previous.last_error,failure.reason);assert.equal(archived.previous.attempts,3);
+ const diagnostic=JSON.parse((await sql.one('SELECT value FROM settings WHERE key=?','readingFailure:'+did)).value);assert.equal(diagnostic.reason,failure.reason);assert.ok(diagnostic.resolvedAt);
+ const after=JSON.parse((await sql.one('SELECT result FROM contract_processing WHERE demand_id=?',did)).result);assert.equal(after.automaticReadingFailure,null);assert.deepEqual(after.comparisons,before!.comparisons);assert.deepEqual(after.issues,JSON.parse(JSON.stringify(before!.issues)));
+ const original=await sql.one("SELECT bytes,extracted FROM processing_files WHERE id='legacy-file'");assert.deepEqual(Buffer.from(original.bytes),bytes);assert.equal(original.extracted,extracted);
+});
+
+test('worker exclusivo de OCR preserva falha de download ainda não recuperada pela API',async()=>{
+ const did='digital-unresolved',hash='digital-hash';await sql.run("INSERT INTO demands(id,glpi_id,type,stage,priority,owner,due,data,created) VALUES(?,'45','Contrato de garantia','Recebido','Normal','u','','{}',?)",did,now());
+ const raw={externalId:'45',title:'Análise contratual',documents:[{id:'10',name:'Contrato.docx'}],documentsAvailable:true,followups:[],groups:[],status:'2'};
+ await sql.run("INSERT INTO glpi_tickets VALUES('45','real',?,'2',?,?,'{}','vinculado',?,?,?,NULL)",raw.title,hash,JSON.stringify(raw),did,now(),now());
+ const {ensureProcessing}=await import('../server/contract-processing.js');await ensureProcessing(did);
+ await sql.run("INSERT INTO reading_jobs(demand_id,ticket_hash,state,attempts,available_at,updated,last_error) VALUES(?,?,'exhausted',3,0,0,'download indisponível')",did,hash);
+ await sql.run('INSERT INTO settings VALUES(?,?)','readingFailure:'+did,JSON.stringify({ticketHash:hash,at:now(),reason:'download indisponível'}));
+ await runReadingCycle(10000);assert.equal((await sql.one('SELECT state FROM reading_jobs WHERE demand_id=?',did)).state,'exhausted');assert.equal(JSON.parse((await sql.one('SELECT value FROM settings WHERE key=?','readingFailure:'+did)).value).resolvedAt,undefined);
+});
+
+
+test('worker conclui leitura integral após identificação inicial esgotada sem alterar o original',async()=>{
+ const did='initial-full',hash='initial-hash';await sql.run("INSERT INTO demands(id,glpi_id,type,stage,priority,owner,due,data,created) VALUES(?,'46','Contrato de garantia','Recebido','Normal','u','','{}',?)",did,now());
+ const raw={externalId:'46',title:'Análise contratual',documents:[{id:'11',name:'anexo.pdf'}],documentsAvailable:true,followups:[],groups:[],status:'2'};
+ await sql.run("INSERT INTO glpi_tickets VALUES('46','real',?,'2',?,?,'{}','vinculado',?,?,?,NULL)",raw.title,hash,JSON.stringify(raw),did,now(),now());
+ const {readingPdf}=await import('./reading-fixtures.js');const bytes=readingPdf(false,2,true),extracted=JSON.stringify({version:4,text:'Identificação inicial inconclusiva',fields:{},pages:2,triageOnly:true,method:'Identificação inicial',needsReview:false});
+ await sql.run('INSERT INTO processing_files(id,demand_id,document_id,ticket_hash,name,mime,bytes,extracted,problem,created) VALUES(?,?,?,?,?,?,?,?,?,?)','initial-full-file',did,'11',hash,'anexo.pdf','application/pdf',bytes,extracted,'',now());
+ const {ensureProcessing}=await import('../server/contract-processing.js');await ensureProcessing(did);
+ await sql.run("INSERT INTO reading_jobs(demand_id,ticket_hash,state,attempts,available_at,updated,last_error) VALUES(?,?,'exhausted',3,0,0,'identificação sem campos')",did,hash);
+ await runReadingCycle(20000);const file=await sql.one("SELECT * FROM processing_files WHERE id='initial-full-file'");const reading=JSON.parse(file.extracted);
+ assert.notEqual(reading.triageOnly,true);assert.notEqual(reading.incomplete,true);assert.equal(reading.pages,2);assert.ok(reading.fields.cnpj?.length);assert.deepEqual(Buffer.from(file.bytes),bytes);assert.equal((await sql.one('SELECT state FROM reading_jobs WHERE demand_id=?',did)).state,'done');
+ const history=await sql.all("SELECT value FROM settings WHERE key LIKE ?",'readingHandoff:'+did+':%');assert.equal(history.length,1);assert.equal(JSON.parse(history[0].value).previous.last_error,'identificação sem campos');
+});

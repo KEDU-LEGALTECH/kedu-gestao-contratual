@@ -5,7 +5,7 @@ import {currentReadingFileSql} from '../server/current-reading-file.js';
 import {ReadingJobQueue} from '../server/reading-job-queue.js';
 import {readFileSync} from 'node:fs';
 test('OCR seleciona somente a cópia vigente, incluindo correção sem OCR no original',async()=>{
- const db=new DatabaseSync(':memory:');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
+ const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
  db.exec('CREATE TABLE processing_files(demand_id TEXT,document_id TEXT,ticket_hash TEXT,extracted TEXT)');
  const insert=db.prepare('INSERT INTO processing_files VALUES(?,?,?,?)');
  insert.run('a','7','hash',JSON.stringify({text:'original digital'}));
@@ -22,7 +22,7 @@ test('OCR seleciona somente a cópia vigente, incluindo correção sem OCR no or
  assert.deepEqual(rows.map(r=>r.ticket_hash),['hash:correction:3']);db.close();
 });
 test('entrega de tarefa legada ao OCR reabre uma única vez e mantém limite de falhas reais',async()=>{
- const db=new DatabaseSync(':memory:');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
+ const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
  let time=1000;const q=new ReadingJobQueue(db,()=>time);await q.enqueue('a','hash');
  db.prepare("UPDATE reading_jobs SET state='exhausted',attempts=3,last_error='lido sem texto nem campos reconhecidos'").run();
  await q.enqueue('a','hash',false,true,true);

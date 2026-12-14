@@ -28,7 +28,7 @@ export type QualifiedParty={role:string;name:string;cnpj:string;excerpt:string;f
 export function extractQualifiedParties(source:string,isOwn:(cnpj:string)=>boolean=()=>false):QualifiedParty[] {
  const text=source.replace(/(\d)\s*[—–]\s*(\d)/g,'$1-$2').replace(/[ \t]*\n[ \t]*/g,' ').replace(/[ \t]{2,}/g,' ');
  const parties:QualifiedParty[]=[];
- const anchors=[...text.matchAll(/inscrit[ao]\s+(?:no|sob\s+o)\s+(?:Cadastro Nacional[^,;]{0,40}?)?CNPJ\s*(?:\/\s*(?:ME|MF))?\s*(?:sob\s*(?:o\s*)?)?(?:n[º°o.]*)?\s*[:\s]*(\d{2}\.?\d{3}\.?\d{3}\s*\/?\s*\d{4}\s*-?\s*\d{2})(?!\d)/giu)];
+ const anchors=[...text.matchAll(/(?:(?:inscrit[ao]|cadastrad[ao])\s+(?:no|sob\s+o)\s+(?:Cadastro Nacional[^,;]{0,40}?)?|pessoa jur[íi]dica(?:\s+de\s+direito\s+(?:privado|p[úu]blico))?\s*,?\s*)CNPJ\s*(?:\/\s*(?:ME|MF))?\s*(?:sob\s*(?:o\s*)?)?(?:n[º°o.]*)?\s*[:\s]*(\d{2}\.?\d{3}\.?\d{3}\s*\/?\s*\d{4}\s*-?\s*\d{2})(?!\d)/giu)];
  const roleParen=/\(\s*["“]?(CONTRATANTE(?:\s*\d+)?|CONTRATAD[AO](?:\s*\d+)?|ESCOLA|COL[ÉE]GIO|CEDENTE|CESSION[ÁA]RI[AO]|ANUENTE|INTERVENIENTE)["”]?\s*\)/i;
  for(const [index,anchor] of anchors.entries()){
   const cnpj=digits(anchor[1]);if(!validCnpj(cnpj)||isOwn(cnpj))continue;

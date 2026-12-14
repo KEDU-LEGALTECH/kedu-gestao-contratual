@@ -414,3 +414,36 @@ Uma página-alvo concluída com texto reconhecido registra hash e quantidade de 
 para permitir continuar os próximos alvos dentro do lote, mesmo sem ganhar um campo.
 Isso mede trabalho de leitura, não aprovação ou acerto. Tentativa vazia, parcial, com falha
 ou repetida não conta como avanço. As comparações pendentes permanecem preservadas.
+
+
+### Identificação inicial e histórico da recuperação (v64)
+
+Identificação inicial (triageOnly) não é leitura integral, mesmo quando a primeira
+página contém texto. O contador e o preflight do OCR incluem essas fontes quando
+o escopo ainda exige leitura. Apoio já identificado, versões substituídas e
+chamados encerrados continuam fora da recuperação automática. A API entrega
+essas tarefas ao worker existente, que lê o arquivo integralmente e preserva
+o original. Não repetir a identificação nem encerrar a tarefa só por haver texto.
+
+Uma falha antiga só é encerrada após verificar ausência de arquivos e alvos
+pendentes. Motivo, estado e tentativas anteriores ficam no histórico de settings;
+o diagnóstico resolvido recebe resolvedAt, sem apagar sua mensagem original.
+No encaminhamento de uma tentativa antiga da API ao OCR, o histórico também
+é preservado. Trabalho em execução e falhas digitais ainda pendentes não são
+encerrados pelo scanner exclusivo de OCR. Nenhuma confirmação humana é criada.
+
+A versão da conferência foi alterada para recalcular resultados pelos ciclos
+existentes. Contas com pontos de agrupamento mantêm todos os dígitos e não são
+mais descartadas como artefato. Qualificações com cadastrada no CNPJ ou pessoa
+jurídica seguida de CNPJ são extraídas independentemente da referência GLPI.
+
+Na validação local da coorte, uma das 27 conferências parciais passou a Sem erros
+e dois campos bancários ganharam comparação válida. As demais pendências não
+foram aprovadas artificialmente. A consulta somente leitura com o novo contador
+em 14/12/2026 encontrou 12 arquivos em 10 demandas ainda exigindo leitura;
+o zero anterior não abrangia a identificação inicial. Esses números são uma
+medição, não garantia de fila estática ou de leitura concluída após o merge.
+
+O ajuste reutiliza o workflow público e seus limites, sem aumentar frequência,
+duração ou continuação dos lotes e sem ativar serviços pagos. Após o merge,
+acompanhar o próximo lote existente e conferir contagens e motivos finais.

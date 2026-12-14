@@ -15,7 +15,7 @@ function database() {
         : undefined,
     all: async (q: string) =>
       q.includes("FROM processing_files")
-        ? [{ demand_id: "d", created: "2026-12-11" }]
+        ? [{ demand_id: "d", created: "2026-12-11", name: "Contrato.pdf", extracted: '{"awaitingOcr":true}' }]
         : [],
     run: async (q: string, ...p: any[]) => {
       saved = q.startsWith("UPDATE") ? p[0] : p[1];
