@@ -17,7 +17,7 @@ export class ReadingJobQueue {
  private ready:Promise<unknown>;
  /** staleAfterMs: a running job is taken back only after this long without progress. 0 (one long-lived
   * process) resumes every running job at once; serverless instances overlap and must wait. */
- constructor(db:DatabaseSync|Sql,private time=()=>Date.now(),private staleAfterMs=0) {
+ constructor(db:DatabaseSync|Sql,private time=()=>Date.now(),private staleAfterMs=0,private recoveryVersion='') {
   this.sql=db instanceof DatabaseSync?sqliteSql(db):db;
   // A failed recovery must not reject every later call: runReadingCycle recovers again on each pass.
   this.ready=this.recoverStale().catch(error=>console.error('Retomada da fila de leitura falhou:',error?.message||error));
@@ -40,6 +40,21 @@ export class ReadingJobQueue {
   return this.serialized(async()=>{
    await this.sql.run("UPDATE reading_jobs SET state='superseded',updated=? WHERE demand_id=? AND ticket_hash<>? AND state IN('queued','retry')",at,demand,hash);
    await this.sql.run("INSERT OR IGNORE INTO reading_jobs(demand_id,ticket_hash,state,available_at,updated) VALUES(?,?,'queued',?,?)",demand,hash,at,at);
+   // A new reader may retry old failures once; repeated scans keep the normal limit.
+   // Only the OCR worker supplies a revision, and only eligible work reaches enqueue.
+   if(this.recoveryVersion&&deferredOcr&&(reopenFailed||targetedOcr)){
+    const key='readingRecovery:'+demand+':'+hash;
+    const row=await this.sql.one('SELECT value FROM settings WHERE key=?',key);
+    const saved=row?JSON.parse(row.value):{};
+    if(saved.version!==this.recoveryVersion){
+     const job=await this.sql.one('SELECT state,attempts,progress FROM reading_jobs WHERE demand_id=? AND ticket_hash=?',demand,hash);
+     if(job?.state!=='running'){
+      const previous=[...(Array.isArray(saved.previous)?saved.previous:[]),{version:saved.version||'legacy',state:job?.state,attempts:Number(job?.attempts||0),progress:Number(job?.progress||0),at}].slice(-4);
+      await this.sql.run("UPDATE reading_jobs SET state='queued',attempts=0,available_at=?,updated=? WHERE demand_id=? AND ticket_hash=? AND state IN('queued','retry','exhausted')",at,at,demand,hash);
+      await this.sql.run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',key,JSON.stringify({version:this.recoveryVersion,previous}));
+     }
+    }
+   }
    if(reopenCompleted)await this.sql.run("UPDATE reading_jobs SET state='queued',attempts=0,available_at=?,updated=?,last_error='targeted-fields' WHERE demand_id=? AND ticket_hash=? AND (state='done' OR (state='exhausted' AND (?=0 OR last_error NOT LIKE 'ocr-worker:%')))",at,at,demand,hash,targetedOcr&&!replacement?1:0);
    if(reopenFailed)await this.sql.run("UPDATE reading_jobs SET state='queued',attempts=0,available_at=?,updated=?,last_error='' WHERE demand_id=? AND ticket_hash=? AND (state='done' OR (state='exhausted' AND updated<=?))",at,at,demand,hash,at-24*3600000);
    // A hosted API cannot perform OCR. Keep the handoff across scans and retries;

@@ -245,7 +245,7 @@ async function pdf(bytes:Buffer,progress?:(reading:Reading)=>void,nativeOnly=fal
     // Only a fully rendered, uniformly white page is complete without OCR.
     // Do not infer blankness from an empty OCR result or a low average contrast.
     const pixels=await sharp(png).flatten({background:'white'}).grayscale().stats();
-    if(!digitalTexts[n-1].trim()&&pixels.channels[0].min===255&&pixels.channels[0].stdev===0){
+    if(!digitalTexts[n-1].trim()&&pixels.channels[0].min===255&&pixels.channels[0].max===255){
      const blank:Reading={version:readerVersion,text:'',fields:{},problem:'',method:'P\u00e1gina PDF em branco \u2014 verificada por renderiza\u00e7\u00e3o integral',needsReview:false,pages:1};
      completedPages.add(n);if(options.savePage)options.savePage(n,blank);else storePdfPage(originalHash,n,blank);
      warnings.push(`P\u00e1gina ${n}: renderiza\u00e7\u00e3o integral sem conte\u00fado vis\u00edvel.`);return;

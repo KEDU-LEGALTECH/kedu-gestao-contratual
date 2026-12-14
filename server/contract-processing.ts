@@ -43,7 +43,7 @@ import {supersededDocuments} from './document-versions.js';
 import {notApplicableReason,cessionClauseCheck} from './comparison-profile.js';
 import {comparisonReviewReason} from './comparison-review-reason.js';
 import {matchesImportedAttachment} from './attachment-cache-proof.js';
-import {targetedReadingTargets,mergeTargetedReading} from './targeted-reading.js';
+import {targetedReadingTargets,mergeTargetedReading,targetedCoverageProgress} from './targeted-reading.js';
 import {comparisonSources} from './comparison-sources.js';
 import {fileProgress} from './file-progress.js';
 import {readDoclingPage,doclingConfig} from './docling-reader.js';
@@ -103,7 +103,7 @@ async function fingerprint(did:string) {
  ]);
  // Change this tag whenever a conferência rule changes: every open demand is then recalculated
  // by the next reading cycle, without anyone opening it.
- return sha256(Buffer.from(JSON.stringify(['v61-ocr-blank-pages-and-idle-targets',resolutions,d,templates,contracts,signed,confirmed])));
+ return sha256(Buffer.from(JSON.stringify(['v63-ocr-white-render-and-recovery-revision',resolutions,d,templates,contracts,signed,confirmed])));
 }
 export async function processingSource(did:string) {
  const demand=await sql.one("SELECT * FROM demands WHERE id=?", did);
@@ -750,7 +750,7 @@ export async function recoveryReason(did:string,hash:string,ignorePause=false){
  const targets=(await targetedRecovery(did,hash)).map(({file,targets})=>`${file.name}: releitura direcionada das páginas ${targets.map(t=>t.page).join(', ')}`);
  return [outer&&'Erro no processamento: '+outer,...reasons,...targets].filter(Boolean).join(' | ')||'Recuperação pendente sem causa identificada';
 }
-async function recoveryProgress(did:string,hash:string){return (await filesFor(did,hash)).reduce((total,f)=>{const e=readingSnapshot(f.extracted);return total+(f.byteLength?1:0)+(e.completedPages?.length||0)+Object.keys(e.fields||{}).length+(e.targetedReadings?.length||0)+(!e.awaitingOcr&&!e.incomplete&&!e.problem&&!f.problem&&e.text?.trim()?1:0);},0);}
+async function recoveryProgress(did:string,hash:string){return (await filesFor(did,hash)).reduce((total,f)=>{const e=readingSnapshot(f.extracted);return total+(f.byteLength?1:0)+(e.completedPages?.length||0)+Object.keys(e.fields||{}).length+(e.targetedReadings?.length||0)+targetedCoverageProgress(e)+(!e.awaitingOcr&&!e.incomplete&&!e.problem&&!f.problem&&e.text?.trim()?1:0);},0);}
 /** deadline: stop claiming new jobs after this moment (a serverless invocation has a time limit). */
 async function drainReadingQueue(deadline=Infinity) {
  if(draining||await recoveryPaused())return;
@@ -795,7 +795,7 @@ async function drainReadingQueue(deadline=Infinity) {
 }
 let scanningRecovery=false;
 // Serverless instances overlap: a running job is reclaimed only after outliving any invocation (800 s).
-const readingQueue=()=>durableQueue??=new ReadingJobQueue(sql,Date.now,role==='api'||deferredOcrWorker?20*60000:0);
+const readingQueue=()=>durableQueue??=new ReadingJobQueue(sql,Date.now,role==='api'||deferredOcrWorker?20*60000:0,deferredOcrWorker?'v63-white-render-recovery':'');
 /** A saved replacement is queued against the ticket, while its original stays immutable. */
 export async function queueCurrentReading(did:string,replacement=false){
  const {demand,ticket}=await processingSource(did);
