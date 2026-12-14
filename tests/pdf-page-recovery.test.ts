@@ -37,3 +37,8 @@ test('histórico de tempo limite atravessa mudanças de agendamento sem virar ev
  assert.equal(saved[12].pageAttempt.reason,'timeout');assert.equal(reusableReading(saved[12]),false);
  assert.equal(savedReadingPages([{page:12,reader_fingerprint:'anterior',reading:JSON.stringify({...failure,version:3})}],'novo',4)[12],undefined);
 });
+
+test('página branca A4 fracionária retoma sem depender de desvio numérico exatamente zero',async()=>{
+ const saved:any={};const reading=await readDocument(readingPdf(false,2,false,true,[595.28,841.89]),'contrato.pdf',undefined,false,{savedPages:{2:failedPage(undefined,'inconclusive')} as any,savePage:(page,r)=>saved[page]=r});
+ assert.deepEqual(reading.completedPages,[1,2]);assert.deepEqual(reading.pendingPages,[]);assert.equal(reading.incomplete,false);assert.equal(saved[2].text,'');assert.deepEqual(saved[2].fields,{});
+});

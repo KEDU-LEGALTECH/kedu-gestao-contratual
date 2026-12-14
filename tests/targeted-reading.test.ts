@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {targetedReadingTargets,mergeTargetedReading} from '../server/targeted-reading.js';
+import {targetedReadingTargets,mergeTargetedReading,targetedCoverageProgress} from '../server/targeted-reading.js';
 const reading={version:4,text:'NOME EMPRESARIAL: ESCOLA EXEMPLO LTDA',fields:{razaoSocial:['ESCOLA EXEMPLO LTDA']},problem:'',method:'OCR',needsReview:true,pages:1};
 const pending=[{field:'cnpj',status:'missing',sourceDocuments:['Cartão CNPJ.png']},{field:'razaoSocial',status:'matches'}];
 test('seleciona somente pendências e páginas conhecidas, sem valores do GLPI no alvo',()=>{
@@ -51,4 +51,14 @@ test('conflitos de referência e nome comercial não são enviados de novo ao OC
 test('timeout na releitura preserva evidência e permite nova tentativa em outro lote',()=>{
  const comparisons=[{field:'cnpj',status:'missing',source:'Contrato.png'}];const target=targetedReadingTargets('Contrato.png',reading,comparisons)[0];
  const next=mergeTargetedReading(reading,{problem:'Tempo limite excedido'},target);assert.deepEqual(next.fields,reading.fields);assert.equal(next.targetedAttempts.at(-1).outcome,'deferred');assert.equal(targetedReadingTargets('Contrato.png',next,comparisons).length,1);
+});
+
+test('página-alvo lida avança a cobertura sem aprovar campo ausente e sem contar repetição ou falha',()=>{
+ const target=targetedReadingTargets('Contrato.png',reading,[{field:'cnpj',status:'missing',source:'Contrato.png'}])[0];
+ const next=mergeTargetedReading(reading,{text:'Documento com texto reconhecido, sem identificador empresarial.',fields:{},method:'OCR'},target);
+ assert.equal(targetedCoverageProgress(next),1);assert.equal(next.fields.cnpj,undefined);assert.equal(next.needsReview,reading.needsReview);
+ assert.equal(targetedCoverageProgress({...next,targetedAttempts:[...next.targetedAttempts,...next.targetedAttempts]}),1);
+ assert.equal(targetedCoverageProgress(mergeTargetedReading(reading,{text:'',fields:{}},target)),0);
+ assert.equal(targetedCoverageProgress(mergeTargetedReading(reading,{text:'Texto parcial',problem:'Tempo limite excedido'},target)),0);
+ assert.equal(targetedCoverageProgress({...next,targetedAttempts:[{...next.targetedAttempts[0],textHash:null}]}),0);
 });

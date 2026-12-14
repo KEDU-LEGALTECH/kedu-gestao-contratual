@@ -1,5 +1,5 @@
 {
-  "tag": "v61-ocr-blank-pages-and-idle-targets",
+  "tag": "v63-ocr-white-render-and-recovery-revision",
   "files": {
     "server/assisted-visual-evidence.ts": "452fd0e18568c5b2aa08a5b7c3c2aa1ea89353c0ebf2052d5b327308c64372ef",
     "server/attachment-analysis.ts": "fb74dee336224ec2b5729f831701843a2b9a7f4ea1367f848763b8aac3fe19cf",
@@ -10,7 +10,7 @@
     "server/comparison-sources.ts": "3fb5f9bd96b955433719033c4f016a42f94cc67225588f85a3933560b6bfb443",
     "server/contextual-layout-fields.ts": "cf59e0b8f953d87cb3539211d7319c05c6227f8cc7a1f00faab6a60ef812deff",
     "server/contract-parties.ts": "36b2820fbcb4b96cdfbd26ccd8f145782cbd5274c874c3d377484f7019c6ddb2",
-    "server/contract-processing.ts": "9aed0da8b38de2f7fad80a820c4be58566208e9ca89aef3bcff9fcdfb536ffec",
+    "server/contract-processing.ts": "31d504bc71f9868b6c9f2a80c8dc275fed9e725a74f65f4110a0708c5dcc27fe",
     "server/contract-reading-scope.ts": "eed6dcd0dac19bf6ffb41adf5745148e657175e4db0fa92b6d5f62b1f7e6ac75",
     "server/document-evidence.ts": "b2016d1c133848b0cfd18742f57b7ed29961520c3b2c9f2cf03dad1085ab0cb8",
     "server/explicit-contract-total.ts": "ab428f3ba937f0184ddd2ee9fcad2ffaa8111260bc92ebab510e3c5ca08874f8",

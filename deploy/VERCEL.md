@@ -396,3 +396,17 @@ Nenhum serviço pago ou acionamento de reserva na Vercel é habilitado por esta 
 Progresso confirmado permite retomar a tarefa dentro do mesmo lote de dez minutos,
 sem a espera de dez minutos entre páginas. Sem avanço, continuam valendo o backoff
 e o limite de tentativas; não há aumento na duração máxima ou no número de lotes.
+
+
+Na revisão v63, uma página branca exige mínimo e máximo de pixels iguais a 255.
+O desvio padrão calculado pode ter resíduo de ponto flutuante mesmo em imagem branca;
+não é usado como comparação exata. O OCR worker registra a revisão de recuperação por
+demanda/versão do chamado em settings. A mudança de leitor permite uma nova rodada
+limitada para falhas antigas elegíveis, com histórico de tentativas preservado. A mesma
+revisão não reabre falhas a cada varredura e não toma uma tarefa em execução. Isso não
+resolve referências ambíguas nem altera confirmações humanas.
+
+Uma página-alvo concluída com texto reconhecido registra hash e quantidade de caracteres
+para permitir continuar os próximos alvos dentro do lote, mesmo sem ganhar um campo.
+Isso mede trabalho de leitura, não aprovação ou acerto. Tentativa vazia, parcial, com falha
+ou repetida não conta como avanço. As comparações pendentes permanecem preservadas.

@@ -134,3 +134,24 @@ test('progresso de páginas permite continuação no mesmo lote; repetição sem
   time+=600001;assert.ok(await q.claim());
  }finally{db.close();}
 });
+
+test('nova revisão do leitor retoma falha antiga uma vez e preserva o histórico e o limite',async()=>{
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
+ db.exec('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE processing_files(demand_id TEXT,ticket_hash TEXT,document_id TEXT,extracted TEXT)');
+ let time=1000;const old=new ReadingJobQueue(db,()=>time,60000);
+ try{
+  await old.enqueue('d','hash',true,false,true,true);
+  for(let i=0;i<3;i++){const job=(await old.claim(true))!;await old.finish(job,'retry','targeted-fields');time+=40*60000;}
+  const next=new ReadingJobQueue(db,()=>time,60000,'reader-new');await next.enqueue('d','hash',true,false,true,true);
+  assert.equal((db.prepare('SELECT state FROM reading_jobs').get() as any).state,'queued');
+  const audit=JSON.parse((db.prepare('SELECT value FROM settings').get() as any).value);assert.equal(audit.previous[0].attempts,3);assert.equal(audit.previous[0].state,'exhausted');
+  for(let i=0;i<3;i++){const job=(await next.claim(true))!;await next.finish(job,'retry','targeted-fields');time+=40*60000;await next.enqueue('d','hash',true,false,true,true);}
+  const restarted=new ReadingJobQueue(db,()=>time,60000,'reader-new');await restarted.enqueue('d','hash',true,false,true,true);assert.equal(await restarted.claim(true),undefined,'reiniciar o mesmo leitor não zera tentativas');
+ }finally{db.close();}
+});
+test('nova revisão não retoma tarefa enquanto outro worker ainda a possui',async()=>{
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
+ db.exec('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE processing_files(demand_id TEXT,ticket_hash TEXT,document_id TEXT,extracted TEXT)');
+ const q=new ReadingJobQueue(db,()=>1000,60000);
+ try{await q.enqueue('d','hash',true,false,true,true);await q.claim(true);const newer=new ReadingJobQueue(db,()=>1000,60000,'new');await newer.enqueue('d','hash',true,false,true,true);assert.equal((db.prepare('SELECT state FROM reading_jobs').get() as any).state,'running');assert.equal((db.prepare('SELECT COUNT(*) AS n FROM settings').get() as any).n,0);}finally{db.close();}
+});
