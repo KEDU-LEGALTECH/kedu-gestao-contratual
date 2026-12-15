@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Sql } from "./sql.js";
+import {compatibleReadingJson} from './reading-unicode.js';
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /** Serialize automated and human writes on the same original. Call inside a transaction. */
@@ -37,8 +38,10 @@ export async function writeAutomaticReading(
         previousHash,
       )
     ).map((r) => r.field);
-    const next = produce(protectedFields);
-    if (next === null || next === expected) return false;
+    const produced = produce(protectedFields);
+    if (produced === null) return false;
+    const next = compatibleReadingJson(produced);
+    if (next === expected) return false;
     const result =
       problem === undefined
         ? await db.run(

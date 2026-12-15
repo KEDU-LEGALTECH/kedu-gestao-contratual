@@ -1,4 +1,5 @@
 import type {Sql} from './sql.js';
+import {readingJson} from './reading-unicode.js';
 import {pendingCoverage} from './reading-recovery-policy.js';
 export type PageAttempt={attempts:number;at:string;reason:'timeout'|'inconclusive'|'reader_error'};
 export function reusableReading(r:any){return !!r&&typeof r.text==='string'&&!!r.fields&&!r.awaitingOcr&&!r.problem&&!pendingCoverage(r)&&!r.transient&&!r.pageAttempt&&!r.warnings?.some((w:string)=>/indispon[íi]vel/i.test(w));}
@@ -15,7 +16,7 @@ export function failedPage(previous:any,error:unknown,at=new Date().toISOString(
 export async function saveReadingPage(sql:Sql,hash:string,fingerprint:string,page:number,reading:any){
  if(!reading.pageAttempt&&!reusableReading(reading))return;
  if(!Number.isInteger(page)||page<1||page>200)throw Error('Página inválida.');
- await sql.run("INSERT INTO reading_pages(original_hash,reader_fingerprint,page,reading,created) VALUES(?,?,?,?,?) ON CONFLICT(original_hash,reader_fingerprint,page) DO UPDATE SET reading=excluded.reading,created=excluded.created WHERE json_extract(reading_pages.reading,'$.pageAttempt') IS NOT NULL",hash,fingerprint,page,JSON.stringify(reading),new Date().toISOString());
+ await sql.run("INSERT INTO reading_pages(original_hash,reader_fingerprint,page,reading,created) VALUES(?,?,?,?,?) ON CONFLICT(original_hash,reader_fingerprint,page) DO UPDATE SET reading=excluded.reading,created=excluded.created WHERE json_extract(reading_pages.reading,'$.pageAttempt') IS NOT NULL",hash,fingerprint,page,readingJson(reading),new Date().toISOString());
 }
 
 /** Keep successful observations for the same original and reader version across scheduling changes. */

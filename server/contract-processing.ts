@@ -11,6 +11,7 @@ import { extractProcessingFile,fieldsFromLines,normalizeValue,inputLabels,norm,e
 import { details } from "./governance.js";
 import { listOfficial,sourceOf,homologated,sha256 } from "./official-templates.js";
 import { byteHeadSql,byteSizeSql,fileBytes,saveProcessingFile,storedHash } from "./processing-files.js";
+import {readingJson} from './reading-unicode.js';
 import { readCache } from "./sql.js";
 import { role } from "./role.js";
 import { readerAvailable } from "./paddle-ocr.js";
@@ -104,7 +105,7 @@ async function fingerprint(did:string) {
  ]);
  // Change this tag whenever a conferência rule changes: every open demand is then recalculated
  // by the next reading cycle, without anyone opening it.
- return sha256(Buffer.from(JSON.stringify(['v64-initial-reading-handoff-and-recovery-history',resolutions,d,templates,contracts,signed,confirmed])));
+ return sha256(Buffer.from(JSON.stringify(['v65-unicode-safe-reading-recovery',resolutions,d,templates,contracts,signed,confirmed])));
 }
 export async function processingSource(did:string) {
  const demand=await sql.one("SELECT * FROM demands WHERE id=?", did);
@@ -526,7 +527,7 @@ export async function saveProcessingResult(did:string) {
  // The area is kept with the result; a change is audited so reports can show movements per period.
  const area=demandArea({status,issues:plan.issues},JSON.parse(plan.ticket.payload));
  let before='';try{before=JSON.parse(previous?.result||'{}').area||'';}catch{}
- await sql.run("UPDATE contract_processing SET status=?,result=?,updated=? WHERE demand_id=?", status, JSON.stringify({...result,area}), now(), did);
+ await sql.run("UPDATE contract_processing SET status=?,result=?,updated=? WHERE demand_id=?", status, readingJson({...result,area}), now(), did);
  if(before&&before!==area)await auditAsync(did,null,`Conferência: ${before} → ${area}`);
  return {status,revision:plan.job.revision,ticket_hash:plan.ticket.hash,...result};
 }

@@ -14,6 +14,7 @@ import {freemem,tmpdir} from 'node:os';
 import {recoverTextFields} from './text-recovery.js';
 import type {Sql} from './sql.js';
 import {paddleRuntimePath,readerAvailable} from './paddle-ocr.js';
+import {compatibleReadingJson} from './reading-unicode.js';
 export const readerVersion=4;
 export const supportedReading=/\.(docx|doc|pdf|png|jpe?g|webp|tiff?|bmp|gif|txt|csv|odt|xlsx|pptx)$/i;
 export type Reading={version:number;text:string;fields:Record<string,string[]>;problem:string;method:string;needsReview:boolean;incomplete?:boolean;completedPages?:number[];pendingPages?:number[];confidence?:number;fieldConfidence?:Record<string,number>;pages?:number;formulaCount?:number;warnings?:string[];verifiedFields?:string[];digitalFields?:Record<string,string[]>;tableFields?:Record<string,string[]>;ocrEngine?:string;preprocessing?:string[];calculatedFields?:Record<string,string[]>;transient?:boolean;awaitingOcr?:boolean;fieldOrigins?:Record<string,{value:string;page:number;excerpt:string}[]>;timings?:{queueMs:number;readMs:number;shutdownMs:number;totalMs:number;cacheHit?:boolean};pageAttempt?:import("./pdf-page-recovery.js").PageAttempt};
@@ -33,7 +34,7 @@ export async function readProcessingFile(bytes:Buffer,name:string,region?:Readin
   let release:(()=>void)|undefined,started:number|undefined;
   try{
    release=await acquireReadingLease(options.deadline);started=performance.now();
-   const reading=await readSingleFile(bytes,name,region,identification,options);
+   const reading:Reading=JSON.parse(compatibleReadingJson(JSON.stringify(await readSingleFile(bytes,name,region,identification,options))));
    if(!reading.problem){
     const recovered=recoverTextFields(reading.text,reading.fields||{});
     reading.fields={...reading.fields,...recovered};

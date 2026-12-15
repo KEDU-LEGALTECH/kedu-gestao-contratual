@@ -2,6 +2,7 @@ import postgres from "postgres";
 import { supabaseConfig } from "./supabase-config.js";
 import { postgresSql, postgresTypes } from "./sql.js";
 import { migratePostgres } from "./migrations.js";
+import {recoverReadingUnicode} from './reading-unicode-recovery.js';
 
 /** KEDU_PG_URL selects a local PostgreSQL (tests); otherwise the Supabase connection is used. */
 function target(env: NodeJS.ProcessEnv) {
@@ -33,5 +34,8 @@ export async function openPostgres(env: NodeJS.ProcessEnv = process.env) {
   const migrated = await migratePostgres(pool);
   // stderr: scripts print their results as JSON on stdout.
   if (migrated.length) console.warn(`Migrações aplicadas no esquema ${schema}: ${migrated.join(", ")}`);
-  return postgresSql(pool);
+  const sql = postgresSql(pool);
+  try { await recoverReadingUnicode(sql); }
+  catch (error) { await pool.end({timeout:2}); throw error; }
+  return sql;
 }
