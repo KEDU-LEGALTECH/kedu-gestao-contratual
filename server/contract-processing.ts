@@ -1,5 +1,6 @@
 import {writeAutomaticReading} from "./reading-write.js";
 import {recordOcrMonitor} from './ocr-health.js';
+import {durablePageCoverage} from './reading-cache-progress.js';
 import {qualifiedCompanyName} from './qualification-reading.js';
 import {readingDoubt} from "./reading-doubt.js";
 import {contractReadingScope,isBankDocument,isFilledContract,isSupportDocument} from './contract-reading-scope.js';
@@ -759,7 +760,15 @@ export async function recoveryReason(did:string,hash:string,ignorePause=false){
  const targets=(await targetedRecovery(did,hash)).map(({file,targets})=>`${file.name}: releitura direcionada das páginas ${targets.map(t=>t.page).join(', ')}`);
  return [outer&&'Erro no processamento: '+outer,...reasons,...targets].filter(Boolean).join(' | ')||'Recuperação pendente sem causa identificada';
 }
-async function recoveryProgress(did:string,hash:string){return (await filesFor(did,hash)).reduce((total,f)=>{const e=readingSnapshot(f.extracted);return total+(f.byteLength?1:0)+(e.completedPages?.length||0)+Object.keys(e.fields||{}).length+(e.targetedReadings?.length||0)+targetedCoverageProgress(e)+(!e.awaitingOcr&&!e.incomplete&&!e.problem&&!f.problem&&e.text?.trim()?1:0);},0);}
+async function recoveryProgress(did:string,hash:string){
+ const base=(await filesFor(did,hash)).reduce((total,f)=>{const e=readingSnapshot(f.extracted);return total+(f.byteLength?1:0)+(e.completedPages?.length||0)+Object.keys(e.fields||{}).length+(e.targetedReadings?.length||0)+targetedCoverageProgress(e)+(!e.awaitingOcr&&!e.incomplete&&!e.problem&&!f.problem&&e.text?.trim()?1:0);},0);
+ if(sql.dialect!=='postgres')return base;
+ // A bounded read can preserve its previous extraction while newer pages are
+ // already durable. Those pages are real progress even before consolidation.
+ const prefix=hash+':correction:';
+ const originals=await sql.all('SELECT DISTINCT CASE WHEN octet_length(bytes)>0 THEN encode(sha256(bytes),\'hex\') ELSE bytes_sha256 END AS original_hash FROM processing_files WHERE demand_id=? AND (ticket_hash=? OR substr(ticket_hash,1,?)=?)',did,hash,prefix.length,prefix);
+ return base+await durablePageCoverage(sql,originals.map(f=>f.original_hash||''),readerVersion);
+}
 /** deadline: stop claiming new jobs after this moment (a serverless invocation has a time limit). */
 async function drainReadingQueue(deadline=Infinity) {
  if(draining||await recoveryPaused())return;

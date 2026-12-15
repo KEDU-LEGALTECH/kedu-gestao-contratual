@@ -516,3 +516,9 @@ Fundos genéricos são apoio e não consomem tentativas repetidas de OCR. Uma no
 versão de recuperação permite uma retomada limitada de falhas antigas, mantendo
 o histórico e os limites existentes. Não há serviço pago, novo agendamento ou
 alteração em outros projetos.
+
+O controle de tentativas também conta páginas úteis já persistidas para o mesmo
+original e versão do leitor, sem duplicar fingerprints. Isso evita consumir uma
+tentativa sem avanço quando o arquivo ainda preserva a extração anterior, mas o
+cache já recebeu páginas novas. Tentativas falhas e páginas de outros originais
+não contam como progresso. Esse controle não confirma campos nem libera assinatura.
