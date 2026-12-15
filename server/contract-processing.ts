@@ -1,5 +1,6 @@
 import {writeAutomaticReading} from "./reading-write.js";
 import {recordOcrMonitor} from './ocr-health.js';
+import {durablePageCoverage} from './reading-cache-progress.js';
 import {qualifiedCompanyName} from './qualification-reading.js';
 import {readingDoubt} from "./reading-doubt.js";
 import {contractReadingScope,isBankDocument,isFilledContract,isSupportDocument} from './contract-reading-scope.js';
@@ -106,7 +107,7 @@ async function fingerprint(did:string) {
  ]);
  // Change this tag whenever a conferência rule changes: every open demand is then recalculated
  // by the next reading cycle, without anyone opening it.
- return sha256(Buffer.from(JSON.stringify(['v66-field-provenance-and-model-review',resolutions,d,templates,contracts,signed,confirmed])));
+ return sha256(Buffer.from(JSON.stringify(['v67-background-image-evidence',resolutions,d,templates,contracts,signed,confirmed])));
 }
 export async function processingSource(did:string) {
  const demand=await sql.one("SELECT * FROM demands WHERE id=?", did);
@@ -572,7 +573,7 @@ export async function processContract(did:string,userId:string|null=null,downloa
     // A changed ticket can retain the exact same attachment. Verify current GLPI bytes before reuse.
     if(previous&&!previous.problem&&storedHash(previous)===sha256(file.bytes)&&!contractReadingScope(file.name,{byteLength:file.bytes.length,extracted:previous.extracted}).needsWork){extracted=JSON.parse(previous.extracted);reusedFrom=previous.id;}
     // An inconclusive identification is followed by a full reading, never by the same identification again.
-    else if(scope.kind==='contract'||(!!cached&&readingSnapshot(cached.extracted).triageOnly===true))extracted={...await readProcessingFile(file.bytes,file.name,undefined,false,readingOptions),contractIdentified:!!cached&&readingSnapshot(cached.extracted).contractIdentified===true};
+    else if(scope.kind==='contract'||(!!cached&&needsDeferredOcr(cached.extracted)))extracted={...await readProcessingFile(file.bytes,file.name,undefined,false,readingOptions),contractIdentified:!!cached&&readingSnapshot(cached.extracted).contractIdentified===true};
     else {
      const detected=readingFilename(file.bytes,file.name);
      const preview=/\.(pdf|png|jpe?g|webp|tiff?|bmp|gif)$/i.test(detected)
@@ -580,7 +581,7 @@ export async function processContract(did:string,userId:string|null=null,downloa
       :/\.docx$/i.test(detected)&&file.bytes.length<=20*1024*1024?extractProcessingFile(file.bytes,detected):/\.(doc|odt|txt)$/i.test(detected)?await readProcessingFile(file.bytes,detected,undefined,true,readingOptions):null;
      const likelyContractOnCover=preview&&!preview.problem&&/\.pdf$/i.test(detected)&&!isSupportDocument(file.name,preview.text||'')&&/\b(?:contratante|contratad[ao]|cedente|cessionaria|clausula|termo aditivo|aditamento|distrato|rescisao|confissao de divida|prestacao de servicos|clicksign|docusign|zapsign|d4sign|autentique)\b/i.test(preview.text||'');
      const fullRead=preview&&!preview.problem&&(isFilledContract(preview.text||'',file.name)||likelyContractOnCover)?await readProcessingFile(file.bytes,file.name,undefined,false,readingOptions):null;
-     extracted=fullRead&&isFilledContract(fullRead.text||'',file.name)
+     extracted=preview&&'decorative' in preview&&preview.decorative===true?{...preview,triageOnly:false}:fullRead&&isFilledContract(fullRead.text||'',file.name)
       ?{...fullRead,contractIdentified:true}
       :{...(fullRead||preview),version:readerVersion,text:(fullRead||preview)?.text?.slice(0,10000)||'',fields:{},problem:(fullRead||preview)?.problem||'',method:'Identificação inicial',needsReview:false,triageOnly:true};
     }
@@ -759,7 +760,15 @@ export async function recoveryReason(did:string,hash:string,ignorePause=false){
  const targets=(await targetedRecovery(did,hash)).map(({file,targets})=>`${file.name}: releitura direcionada das páginas ${targets.map(t=>t.page).join(', ')}`);
  return [outer&&'Erro no processamento: '+outer,...reasons,...targets].filter(Boolean).join(' | ')||'Recuperação pendente sem causa identificada';
 }
-async function recoveryProgress(did:string,hash:string){return (await filesFor(did,hash)).reduce((total,f)=>{const e=readingSnapshot(f.extracted);return total+(f.byteLength?1:0)+(e.completedPages?.length||0)+Object.keys(e.fields||{}).length+(e.targetedReadings?.length||0)+targetedCoverageProgress(e)+(!e.awaitingOcr&&!e.incomplete&&!e.problem&&!f.problem&&e.text?.trim()?1:0);},0);}
+async function recoveryProgress(did:string,hash:string){
+ const base=(await filesFor(did,hash)).reduce((total,f)=>{const e=readingSnapshot(f.extracted);return total+(f.byteLength?1:0)+(e.completedPages?.length||0)+Object.keys(e.fields||{}).length+(e.targetedReadings?.length||0)+targetedCoverageProgress(e)+(!e.awaitingOcr&&!e.incomplete&&!e.problem&&!f.problem&&e.text?.trim()?1:0);},0);
+ if(sql.dialect!=='postgres')return base;
+ // A bounded read can preserve its previous extraction while newer pages are
+ // already durable. Those pages are real progress even before consolidation.
+ const prefix=hash+':correction:';
+ const originals=await sql.all('SELECT DISTINCT CASE WHEN octet_length(bytes)>0 THEN encode(sha256(bytes),\'hex\') ELSE bytes_sha256 END AS original_hash FROM processing_files WHERE demand_id=? AND (ticket_hash=? OR substr(ticket_hash,1,?)=?)',did,hash,prefix.length,prefix);
+ return base+await durablePageCoverage(sql,originals.map(f=>f.original_hash||''),readerVersion);
+}
 /** deadline: stop claiming new jobs after this moment (a serverless invocation has a time limit). */
 async function drainReadingQueue(deadline=Infinity) {
  if(draining||await recoveryPaused())return;
@@ -804,7 +813,7 @@ async function drainReadingQueue(deadline=Infinity) {
 }
 let scanningRecovery=false;
 // Serverless instances overlap: a running job is reclaimed only after outliving any invocation (800 s).
-const readingQueue=()=>durableQueue??=new ReadingJobQueue(sql,Date.now,role==='api'||deferredOcrWorker?20*60000:0,deferredOcrWorker?'v66-field-provenance-recovery':'');
+const readingQueue=()=>durableQueue??=new ReadingJobQueue(sql,Date.now,role==='api'||deferredOcrWorker?20*60000:0,deferredOcrWorker?'v67-background-image-recovery':'');
 /** A saved replacement is queued against the ticket, while its original stays immutable. */
 export async function queueCurrentReading(did:string,replacement=false){
  const {demand,ticket}=await processingSource(did);

@@ -43,9 +43,12 @@ test('recuperação localiza rótulo na página registrada de outro campo e perc
 });
 
 test('camada digital da página recupera campos e origem sem OCR e mantém conflito anterior',async()=>{
- const bytes=readingPdf(false,2),copy=Buffer.from(bytes);const page=await readNativePdfPage(bytes,2);
+ // Allow cold module loading under the parallel suite; production keeps its
+ // five-second page budget and already falls back when that budget expires.
+ const bytes=readingPdf(false,2),copy=Buffer.from(bytes);const page=await readNativePdfPage(bytes,2,Date.now()+20000);
  assert.ok(page?.nativeText);assert.equal(page.method,nativePageMethod);assert.deepEqual(page.fields.cnpj,['11.444.777/0001-61']);assert.deepEqual(bytes,copy);
  assert.equal(await readNativePdfPage(bytes,3),null);assert.equal(await readNativePdfPage(mixedReadingPdf(),1),null,'página só de imagem fica para OCR');
+ assert.equal(await readNativePdfPage(bytes,2,Date.now()-1),null,'um prazo já vencido não inicia a leitura');
  const old={text:'texto preservado',fields:{cnpj:['11.444.777/0001-61','00.817.900/0001-26']},needsReview:true,method:'PDF com OCR',pages:2};
  const merged=mergeTargetedReading(old,page,{page:2,fields:['cnpj'],signature:'fixture'});
  assert.deepEqual(merged.fields.cnpj,old.fields.cnpj);assert.deepEqual(merged.digitalFields.cnpj,['11.444.777/0001-61']);assert.equal(merged.digitalFieldOrigins.cnpj[0].page,2);assert.equal(merged.text,old.text);

@@ -500,3 +500,30 @@ abrangeu 32 conferências parciais (a fila estava mudando durante as leituras).
 Sem OCR adicional, duas passaram a Sem erros e duas a Aguardando correção porque
 divergências documentais ganharam evidência. Os demais casos não foram aprovados
 artificialmente. Esse é resultado de simulação, não redução aplicada em produção.
+
+### Fundos de imagem sem caracteres
+
+A regra `v67-background-image-evidence` inspeciona os pixels da imagem original
+antes do OCR. Somente imagens de um quadro, com cores de baixo contraste e pixels
+idênticos ao longo de todo um eixo e até oito faixas sem repetição de cor,
+recebem a classificação de fundo sem conteúdo
+textual. A inspeção registra dimensões e SHA-256. Letras claras, barras repetidas
+mesmo com baixo contraste, múltiplos quadros e arquivos inválidos permanecem no leitor.
+
+O anexo continua disponível. Se tiver sido enviado como contrato, continua em
+**Contrato não lido**, com causa **sem conteúdo**; não vira contrato conferido.
+Fundos genéricos são apoio e não consomem tentativas repetidas de OCR. Uma nova
+versão de recuperação permite uma retomada limitada de falhas antigas, mantendo
+o histórico e os limites existentes. Não há serviço pago, novo agendamento ou
+alteração em outros projetos.
+
+O controle de tentativas também conta páginas úteis já persistidas para o mesmo
+original e versão do leitor, sem duplicar fingerprints. Isso evita consumir uma
+tentativa sem avanço quando o arquivo ainda preserva a extração anterior, mas o
+cache já recebeu páginas novas. Tentativas falhas e páginas de outros originais
+não contam como progresso. Esse controle não confirma campos nem libera assinatura.
+
+Uma leitura parcial ou aguardando OCR de arquivo genérico também retoma a leitura
+integral, em vez de voltar à identificação inicial da capa. As páginas já salvas
+permanecem disponíveis e um contrato encontrado nas páginas seguintes volta ao
+fluxo normal de conferência.

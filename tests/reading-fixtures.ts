@@ -1,4 +1,24 @@
 import { createCanvas } from "@napi-rs/canvas";
+/** Synthetic background and faint text; no customer document enters tests. */
+export function backgroundReadingImage(text=false,highContrast=false){
+ const canvas=createCanvas(252,252),ctx=canvas.getContext('2d');
+ ctx.fillStyle='#f5f7fb';ctx.fillRect(0,0,252,252);
+ ctx.fillStyle=highContrast?'#000':'#e6e7e9';ctx.fillRect(34,0,1,252);
+ ctx.fillStyle='#fff';ctx.fillRect(0,0,34,252);
+ if(text){ctx.fillStyle='#e6e7e9';ctx.font='18px Arial';ctx.fillText('CNPJ: 11.444.777/0001-61',4,100);}
+ return canvas;
+}
+export async function multiframeReadingImage(){
+ const {default:sharp}=await import('sharp');
+ const first=await sharp(backgroundReadingImage().toBuffer('image/png')).removeAlpha().raw().toBuffer();
+ const second=await sharp(readingImage().toBuffer('image/png')).resize(252,252).removeAlpha().raw().toBuffer();
+ return sharp(Buffer.concat([first,second]),{raw:{width:252,height:504,channels:3,pageHeight:252}}).gif({delay:[100,100],loop:0}).toBuffer();
+}
+export function faintBarcodeReadingImage(){
+ const canvas=createCanvas(252,252),ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,252,252);
+ ctx.fillStyle='#eee';for(let x=0;x<252;x+=12)ctx.fillRect(x,0,6,252);
+ return canvas;
+}
 export function readingImage(blank=false) {
  const c=createCanvas(1500,400),x=c.getContext("2d");x.fillStyle="white";x.fillRect(0,0,1500,400);
  if(!blank){x.fillStyle="black";x.font="40px Arial";x.fillText("CNPJ: 11.444.777/0001-61",40,80);x.fillText("Taxa de remuneracao: 11,84%",40,160);}
