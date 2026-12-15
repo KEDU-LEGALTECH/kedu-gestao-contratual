@@ -3,6 +3,7 @@ import {validCnpj} from './registration-reading.js';
 import {extractQualifiedParties,withoutSpacedHeading} from './qualification-reading.js';
 import {sameRequestedValue} from './request-expectations.js';
 import {fieldsFromLines} from './processing-extract.js';
+import {ownIdentity} from './field-plausibility.js';
 export type ContractParty={role:string;name:string;cnpj:string;excerpt:string;aliases?:string[];fields?:Record<string,string[]>};
 const canon=(s:string)=>s.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/[^a-z0-9]/g,'');
 const mask=(s:string)=>{const d=s.replace(/\D/g,'');return `${d.slice(0,2)}.${d.slice(2,5)}.${d.slice(5,8)}/${d.slice(8,12)}-${d.slice(12)}`;};
@@ -61,7 +62,7 @@ export function extractContractParties(text:string):ContractParty[] {
  const aliases=[...text.matchAll(/aceit[oa]\s+por\s+mim\s*\(\s*([^()\n]{3,80})\s*\)/gi)].map(m=>m[1].trim());
  if(people.length===1&&aliases.length===1)people[0].aliases=aliases;
  const base=parties.length?parties:preambleParties(text);
- const qualified=extractQualifiedParties(text).filter(qp=>qp.name&&!/^(?:anuente|palestrante|agente|interveniente)/i.test(qp.role));
+ const qualified=extractQualifiedParties(text,()=>false,true).filter(qp=>qp.name&&!/^(?:anuente|palestrante|agente|interveniente)/i.test(qp.role));
  // A narrative mention at the start is not a declaration of the contract parties.
  if(!base.length&&qualified.some(p=>/^o contrato (?:menciona|cita|faz refer[eê]ncia)\b/i.test(p.name)))return [];
  for(const p of base){
@@ -86,7 +87,7 @@ function samePartyName(party:ContractParty,expectedName:string){
 
 export function selectContractParty(parties:ContractParty[],expectedCnpj?:string,expectedName?:string) {
  if(!parties.length)return null;
- const counterpart=parties.filter(p=>!/^kedu\b/i.test(p.name));
+ const counterpart=parties.filter(p=>!ownIdentity('cnpj',p.cnpj)&&!/^kedu\b/i.test(p.name));
  const byName=expectedName?counterpart.filter(p=>samePartyName(p,expectedName)):[];
  if(byName.length===1)return byName[0];
  const candidates=byName.length?byName:parties;
@@ -110,9 +111,12 @@ function partyBankFields(text:string,selected:ContractParty):Record<string,strin
 export function scopePartyReading<T extends {text:string;fields:Record<string,string[]>}>(reading:T,expectedCnpj?:string,expectedName?:string):{reading:Omit<T,'fields'>&{text:string;fields:Record<string,string[]>};parties:ContractParty[];selected:ContractParty|null} {
  const receiver=receiverBankFields(reading.text);if(receiver)reading={...reading,fields:{...reading.fields,...receiver}};
  const parties=extractContractParties(reading.text),selected=selectContractParty(parties,expectedCnpj,expectedName);
- if(!parties.length)return {reading,parties,selected};
+ // Recognizing Kedu's own qualification does not identify the other party.
+ // Preserve independently labelled fields until that party can be extracted;
+ // do not erase the school's identity or manufacture a multiple-party review.
+ if(!parties.length||parties.every(p=>ownIdentity('cnpj',p.cnpj)))return {reading,parties,selected};
  const fields={...reading.fields};delete fields.cnpj;delete fields.razaoSocial;
- const counterparts=parties.filter(p=>!/^kedu\b/i.test(p.name));
+ const counterparts=parties.filter(p=>!ownIdentity('cnpj',p.cnpj)&&!/^kedu\b/i.test(p.name));
  const partyKeys=['nomeFantasia','rua','numero','bairro','cep','cidade','estado','endereco','representanteNome','representanteCpf'];
  const bankKeys=['banco','agencia','conta','titularConta','documentoTitular'];
  if(selected){

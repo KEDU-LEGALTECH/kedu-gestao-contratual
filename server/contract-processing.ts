@@ -12,6 +12,7 @@ import { details } from "./governance.js";
 import { listOfficial,sourceOf,homologated,sha256 } from "./official-templates.js";
 import { byteHeadSql,byteSizeSql,fileBytes,saveProcessingFile,storedHash } from "./processing-files.js";
 import {readingJson} from './reading-unicode.js';
+import {readNativePdfPage} from './native-pdf-page.js';
 import { readCache } from "./sql.js";
 import { role } from "./role.js";
 import { readerAvailable } from "./paddle-ocr.js";
@@ -105,7 +106,7 @@ async function fingerprint(did:string) {
  ]);
  // Change this tag whenever a conferência rule changes: every open demand is then recalculated
  // by the next reading cycle, without anyone opening it.
- return sha256(Buffer.from(JSON.stringify(['v65-unicode-safe-reading-recovery',resolutions,d,templates,contracts,signed,confirmed])));
+ return sha256(Buffer.from(JSON.stringify(['v66-field-provenance-and-model-review',resolutions,d,templates,contracts,signed,confirmed])));
 }
 export async function processingSource(did:string) {
  const demand=await sql.one("SELECT * FROM demands WHERE id=?", did);
@@ -227,14 +228,15 @@ export async function buildProcessingPlan(did:string) {
   const fields={...savedFields,...recoverTextFields(saved.text||'',savedFields)};
   const enriched={...saved,fields:Object.fromEntries(Object.entries(fields).map(([key,vs])=>[key,(vs as string[]).map(v=>normalizeValue(key,v)).filter(Boolean)]))};
   const partyScope=scopePartyReading(enriched,expectedPartyCnpj,expectedPartyName);
-  if(partyScope.parties.length)filesWithQualifiedParties.add(f.id);
+  const externalParties=partyScope.parties.filter(p=>!ownIdentity('cnpj',p.cnpj));
+  if(externalParties.length)filesWithQualifiedParties.add(f.id);
   const extracted:any={...partyScope.reading,fields:withDocumentAddress(partyScope.reading.fields||{})};
   extractedByFile.set(f.id,extracted);
   const role='document';
   const extractedHash=sha256(Buffer.from(f.extracted)),wholeReviewed=!!await sql.one('SELECT file_id FROM processing_file_reviews WHERE file_id=? AND extraction_hash=?', f.id, extractedHash);
   const scopedFields=fieldsForRole(role,extracted.fields),fieldChecks=await sql.all('SELECT field,value,extraction_hash FROM processing_field_reviews WHERE file_id=?', f.id);
   const checkedAllFields=Object.keys(scopedFields).length>0&&Object.entries(scopedFields).every(([key,values])=>values.length===1&&fieldChecks.some(check=>check.field===key&&check.extraction_hash===extractedHash&&sameRequestedValue(key,check.value,values[0])));
-  if(partyScope.parties.length&&!partyScope.selected)add('review:parties:'+f.id,'Há mais de uma parte contratual possível. Identifique a empresa correspondente ao chamado; os CNPJs das partes não foram misturados.',{label:'Identificação da parte contratual',source:f.name});
+  if(externalParties.length&&!partyScope.selected)add('review:parties:'+f.id,'Não foi possível associar uma única parte contratual à referência do chamado. Os CNPJs das partes não foram misturados.',{label:'Identificação da parte contratual',source:f.name});
   if(extracted.incomplete){
    const partialDetail=extracted.pages?` (${extracted.completedPages?.length||0}/${extracted.pages} páginas lidas${extracted.warnings?.[0]?' — '+extracted.warnings[0]:''})`:(extracted.warnings?.[0]?` (${extracted.warnings[0]})`:'');
    add('review:partial:'+f.id,`A leitura foi interrompida${partialDetail}. Os trechos já lidos foram preservados, mas é necessário recuperar ou conferir internamente as páginas restantes do original.`,{label:'Leitura parcial',source:f.name});
@@ -618,8 +620,10 @@ export async function processContract(did:string,userId:string|null=null,downloa
     const current=await sql.one('SELECT * FROM processing_files WHERE id=?', entry.file.id);
     const before=readingSnapshot(current.extracted);
     const bytes=await fileBytes(current);
-    const complementary=/\.pdf$/i.test(entry.file.name)&&process.env.DOCUMENT_DOCLING_ENABLED==='true'?await readDoclingPage(bytes,target.page,{deadline}):null;
-    const useful=complementary?.ok&&target.fields.some(key=>complementary.fields[key]?.some(value=>plausibleFieldValue(key,value)));
+    const native=/\.pdf$/i.test(entry.file.name)?await readNativePdfPage(bytes,target.page,deadline):null;
+    const nativeUseful=native&&target.fields.some(key=>native.fields[key]?.some((value:string)=>plausibleFieldValue(key,value)));
+    const complementary=nativeUseful?{...native,ok:true}:/\.pdf$/i.test(entry.file.name)&&process.env.DOCUMENT_DOCLING_ENABLED==='true'?await readDoclingPage(bytes,target.page,{deadline}):null;
+    const useful=complementary?.ok&&target.fields.some(key=>complementary.fields[key]?.some((value:string)=>plausibleFieldValue(key,value)));
     const reread=useful?{...complementary,problem:'',needsReview:true}:await readProcessingFile(bytes,entry.file.name,{page:target.page,x:0,y:0,width:1,height:1,rotation:0},false,readingOptions);
     if((await sql.one('SELECT hash FROM glpi_tickets WHERE external_id=?', demand.glpi_id))?.hash!==ticket.hash)return;
     // A confirmation or manual update made while OCR was running wins.
@@ -800,7 +804,7 @@ async function drainReadingQueue(deadline=Infinity) {
 }
 let scanningRecovery=false;
 // Serverless instances overlap: a running job is reclaimed only after outliving any invocation (800 s).
-const readingQueue=()=>durableQueue??=new ReadingJobQueue(sql,Date.now,role==='api'||deferredOcrWorker?20*60000:0,deferredOcrWorker?'v63-white-render-recovery':'');
+const readingQueue=()=>durableQueue??=new ReadingJobQueue(sql,Date.now,role==='api'||deferredOcrWorker?20*60000:0,deferredOcrWorker?'v66-field-provenance-recovery':'');
 /** A saved replacement is queued against the ticket, while its original stays immutable. */
 export async function queueCurrentReading(did:string,replacement=false){
  const {demand,ticket}=await processingSource(did);

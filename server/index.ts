@@ -63,6 +63,7 @@ import {
   sourceOf,
   listOfficial,
   recordHomologation,
+  prepareModelReviewPreview,
   sha256,
 } from "./official-templates.js";
 import { structuredProfile, inspectStructured } from "./structured-docx.js";
@@ -1081,15 +1082,28 @@ app.get("/api/templates/:id/editable", async (req:any,res) => {
 app.get("/api/templates/official", async (_req: any, res) =>
   res.json(await listOfficial()),
 );
+app.post('/api/templates/:id/review-preview',async(req:any,res)=>{
+ permit(req.user,'legal');
+ res.setHeader('Cache-Control','no-store');
+ res.json(await prepareModelReviewPreview(req.params.id,req.user.id));
+});
+app.get('/api/templates/:id/review-preview/download',async(req:any,res)=>{
+ permit(req.user,'legal');
+ const preview=await sql.one('SELECT p.*,v.version,t.name,s.template_hash AS current_hash FROM template_review_previews p JOIN template_versions v ON v.id=p.version_id JOIN templates t ON t.id=v.template_id JOIN template_sources s ON s.version_id=v.id WHERE p.version_id=?',req.params.id);
+ if(!preview||preview.current_hash!==preview.template_hash||sha256(Buffer.from(preview.bytes))!==preview.preview_hash)throw Error('Prévia de homologação indisponível ou versão divergente.');
+ res.setHeader('Cache-Control','no-store');
+ res.type('application/vnd.openxmlformats-officedocument.wordprocessingml.document').attachment('PREVIA-HOMOLOGACAO-NAO-ASSINAR-v'+preview.version+'.docx').send(Buffer.from(preview.bytes));
+});
 app.post("/api/templates/:id/homologate", async (req: any, res) => {
   permit(req.user, "legal");
   const b = z
     .object({
       reference: z.string().trim().min(10).max(300),
       attested: z.literal(true),
+      expected_hash:z.string().regex(/^[a-f0-9]{64}$/).optional(),
     })
     .parse(req.body);
-  await recordHomologation(req.params.id, req.user.id, b.reference);
+  await recordHomologation(req.params.id, req.user.id, b.reference,b.expected_hash);
   res.json({ ok: true });
 });
 app.post("/api/demands/:id/preview", async (req: any, res) => {

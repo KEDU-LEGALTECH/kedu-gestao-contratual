@@ -25,13 +25,15 @@ const notName=/^(?:e|de|da|do|com|sede|endere[çc]o|nome fantasia|neste ato|pess
 
 export type QualifiedParty={role:string;name:string;cnpj:string;excerpt:string;fields:Fields};
 
-export function extractQualifiedParties(source:string,isOwn:(cnpj:string)=>boolean=()=>false):QualifiedParty[] {
+export function extractQualifiedParties(source:string,isOwn:(cnpj:string)=>boolean=()=>false,retainLiteralIdentifiers=false):QualifiedParty[] {
  const text=source.replace(/(\d)\s*[—–]\s*(\d)/g,'$1-$2').replace(/[ \t]*\n[ \t]*/g,' ').replace(/[ \t]{2,}/g,' ');
  const parties:QualifiedParty[]=[];
  const anchors=[...text.matchAll(/(?:(?:inscrit[ao]|cadastrad[ao])\s+(?:no|sob\s+o)\s+(?:Cadastro Nacional[^,;]{0,40}?)?|pessoa jur[íi]dica(?:\s+de\s+direito\s+(?:privado|p[úu]blico))?\s*,?\s*)CNPJ\s*(?:\/\s*(?:ME|MF))?\s*(?:sob\s*(?:o\s*)?)?(?:n[º°o.]*)?\s*[:\s]*(\d{2}\.?\d{3}\.?\d{3}\s*\/?\s*\d{4}\s*-?\s*\d{2})(?!\d)/giu)];
  const roleParen=/\(\s*["“]?(CONTRATANTE(?:\s*\d+)?|CONTRATAD[AO](?:\s*\d+)?|ESCOLA|COL[ÉE]GIO|CEDENTE|CESSION[ÁA]RI[AO]|ANUENTE|INTERVENIENTE)["”]?\s*\)/i;
  for(const [index,anchor] of anchors.entries()){
-  const cnpj=digits(anchor[1]);if(!validCnpj(cnpj)||isOwn(cnpj))continue;
+  // A declared party can have a typo in its printed CNPJ. Its address still
+  // belongs to that qualification; cadastral validity is checked separately.
+  const cnpj=digits(anchor[1]);if((!retainLiteralIdentifiers&&!validCnpj(cnpj))||isOwn(cnpj))continue;
   const pFields:Fields={};
   const add=(key:string,value:string|undefined)=>{const v=value?.replace(/\s+/g,' ').replace(/^[\s,.;:-]+|[\s,;:-]+$/g,'').trim();if(v&&!(pFields[key]||=[]).includes(v))pFields[key].push(v);};
   const start=anchor.index!,end=start+anchor[0].length;
@@ -66,9 +68,13 @@ export function extractQualifiedParties(source:string,isOwn:(cnpj:string)=>boole
    const bairro=/\bbairro\s+(?!:)([^,;]{3,60})/i.exec(address)?.[1];
    if(bairro)add('bairro',bairro);
    const named=/na cidade de\s+([^,;]{3,60}?)\s*,\s*Estado d[aeo]\s+([^,;]{2,30})/i.exec(address);
+   const labelledUf=/\b(?:na\s+)?cidade\s+de\s+([\p{L}][\p{L} '\-]{2,60}?)\s*[-–—\/]\s*([A-Z]{2})\s*(?=,|;|\bCEP\b|$)/iu.exec(address);
+   const labelledState=/\b(?:na\s+)?cidade\s+de\s+([\p{L}][\p{L} '\-]{2,60}?)\s*[-–—]\s*([\p{L} ]{2,30}?)\s*,?\s*CEP\b/iu.exec(address);
    // Scanned contracts often separate "BAIRRO — CIDADE/UF — CEP" with dashes of any length.
    const slash=/(?:^|,|\s[-–—]\s)\s*([\p{L}][\p{L} ']{2,40}?)\s*(?:\/|\s[-–—]\s)\s*([A-Z]{2})\b/u.exec(address);
    if(named){add('cidade',named[1]);const uf=states[plain(named[2])]||(ufs.has(named[2].trim().toUpperCase())?named[2].trim().toUpperCase():'');if(uf)add('estado',uf);}
+   else if(labelledUf&&ufs.has(labelledUf[2].toUpperCase())){add('cidade',labelledUf[1]);add('estado',labelledUf[2].toUpperCase());}
+   else if(labelledState&&states[plain(labelledState[2])]){add('cidade',labelledState[1]);add('estado',states[plain(labelledState[2])]);}
    else if(slash&&ufs.has(slash[2])&&!/\b(?:rua|avenida|av|bairro|sala)\b/i.test(slash[1])){add('cidade',slash[1]);add('estado',slash[2]);}
   }
   // Representative named in the same paragraph, with an explicit and valid CPF.

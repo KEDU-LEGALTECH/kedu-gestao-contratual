@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { one, all, run, id, now, audit, sql, auditAsync } from "./db.js";
-import { paragraphs } from "./documents.js";
+import { paragraphs, generate } from "./documents.js";
 import { structuredProfile, inspectStructured } from "./structured-docx.js";
 import {
   deriveOfficial,
@@ -120,23 +120,54 @@ export async function listOfficial() {
   return await sql.all(`SELECT v.id AS version_id,v.version,v.status,t.name,c.document_type,c.subtype,s.profile,s.source_url,s.modality,s.template_hash,
       h.created AS homologated_at,h.reference AS homologation_reference,u.name AS homologated_by,
       EXISTS(SELECT 1 FROM inactive_template_versions iv WHERE iv.version_id=v.id) AS inactive,
-      (SELECT COUNT(*) FROM template_previews p WHERE p.template_version=v.id) AS previews
+      (SELECT COUNT(*) FROM template_previews p WHERE p.template_version=v.id) AS previews,
+      EXISTS(SELECT 1 FROM template_review_previews rp WHERE rp.version_id=v.id AND rp.template_hash=s.template_hash) AS review_preview
      FROM template_sources s JOIN template_versions v ON v.id=s.version_id JOIN templates t ON t.id=v.template_id
      JOIN template_catalog c ON c.version_id=v.id LEFT JOIN template_homologations h ON h.version_id=v.id
      LEFT JOIN users u ON u.id=h.user_id ORDER BY c.document_type,c.subtype,s.modality,v.version`);
 }
-export async function recordHomologation(versionId: string, userId: string, reference: string) {
+/** No customer data and no fake demand: exercise the exact model with visible
+ * pending placeholders, then let the responsible person attest its approval. */
+export async function prepareModelReviewPreview(versionId:string,userId:string) {
+ return sql.transaction(async()=>{
+  const version=await sql.one('SELECT * FROM template_versions WHERE id=?',versionId);
+  const source=await sourceOf(versionId);
+  if(!version?.bytes||!source)throw Error('Versão de modelo oficial não encontrada.');
+  if(await sql.one('SELECT version_id FROM inactive_template_versions WHERE version_id=?',versionId))throw Error('Versão inativada não pode gerar prévia de homologação.');
+  const hash=sha256(Buffer.from(version.bytes));
+  if(hash!==source.template_hash)throw Error('O arquivo do modelo difere do registrado.');
+  const saved=await sql.one('SELECT template_hash FROM template_review_previews WHERE version_id=?',versionId);
+  if(saved&&saved.template_hash!==hash)throw Error('A versão mudou desde a prévia. Registre uma nova versão do modelo.');
+  if(!saved){
+   const catalog=await catalogOf(versionId);
+   const preview=await officialValues({contract_id:null,type:catalog.document_type},{},version,'preview');
+   // A review preview is always conspicuously non-signable, even for an approved model.
+   preview.values.avisoHomologacao=homologationNotice;
+   const bytes=generate(Buffer.from(version.bytes),preview.values);
+   const inserted=await sql.run('INSERT INTO template_review_previews(version_id,template_hash,preview_hash,bytes,author,created) VALUES(?,?,?,?,?,?) ON CONFLICT(version_id) DO NOTHING',versionId,hash,sha256(bytes),bytes,userId,now());
+   if(inserted.changes)await auditAsync(null,userId,'Prévia de homologação sem dados de demanda gerada para o modelo '+versionId+' v'+version.version+' SHA-256 '+hash);
+  }
+  return {template_hash:hash,download:'/api/templates/'+versionId+'/review-preview/download'};
+ });
+}
+export async function recordHomologation(versionId: string, userId: string, reference: string, expectedHash?:string) {
+ return sql.transaction(async()=>{
   const version = await sql.one("SELECT * FROM template_versions WHERE id=?", versionId);
   if (!version || !await sourceOf(versionId)) throw Error("Versão de modelo oficial não encontrada.");
   if (await sql.one("SELECT 1 FROM inactive_template_versions WHERE version_id=?", versionId))
     throw Error("Versão inativada não pode ser homologada.");
   if (await sql.one("SELECT 1 FROM template_homologations WHERE version_id=?", versionId))
     throw Error("Esta versão já foi homologada; a homologação é imutável.");
-  if (!await sql.one("SELECT 1 FROM template_previews WHERE template_version=?", versionId))
-    throw Error("Gere e confira ao menos uma prévia desta versão antes da homologação.");
   const hash = sha256(Buffer.from(version.bytes));
   if (hash !== (await sourceOf(versionId)).template_hash) throw Error("O arquivo do modelo difere do registrado.");
+  if(expectedHash&&expectedHash!==hash)throw Object.assign(Error('A versão do modelo mudou. Reabra a prévia e confira a aprovação antes de registrar.'),{status:409});
+  const modelPreview=await sql.one('SELECT template_hash,preview_hash,bytes FROM template_review_previews WHERE version_id=?',versionId);
+  const validModelPreview=modelPreview?.template_hash===hash&&modelPreview.bytes&&modelPreview.preview_hash===sha256(Buffer.from(modelPreview.bytes));
+  if (!validModelPreview&&!await sql.one("SELECT 1 FROM template_previews WHERE template_version=?", versionId))
+    throw Error("Gere e confira ao menos uma prévia desta versão antes da homologação. Em Modelos, use Preparar prévia para homologação.");
+  if(version.status!=='rascunho')throw Error('Somente uma versão oficial em rascunho pode receber homologação.');
   await sql.run("INSERT INTO template_homologations VALUES(?,?,?,?,?)", versionId, userId, reference, now(), hash);
   await sql.run("UPDATE template_versions SET status=?,approved_by=? WHERE id=? AND status=?", "aprovado", userId, versionId, "rascunho");
-  await auditAsync(null, userId, "Modelo oficial homologado pelo Jurídico: " + reference);
+  await auditAsync(null, userId, "Modelo oficial homologado pelo Jurídico: " + reference+' — versão '+versionId+' SHA-256 '+hash);
+ });
 }

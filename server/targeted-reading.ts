@@ -3,8 +3,9 @@ import {missingFieldEvidence} from './document-evidence.js';
 import {sameRequestedValue} from './request-expectations.js';
 import {plausibleFieldValue} from './field-plausibility.js';
 import {fieldExcerpt} from './reading-guidance.js';
+import {fieldsFromLines} from './processing-extract.js';
 type Target={page:number;fields:string[];signature:string};
-export const targetedReadingVersion=3;
+export const targetedReadingVersion=4;
 /** No guessed crop, expected value or reference text is sent to OCR. */
 export function targetedReadingTargets(name:string,reading:any,comparisons:any[],protectedFields:string[]=[],reader='ocr'):Target[]{
  if(reading.problem||reading.incomplete||reading.decorative||!/\.(pdf|png|jpe?g|webp|tiff?|bmp|gif)$/i.test(name))return [];
@@ -16,6 +17,17 @@ export function targetedReadingTargets(name:string,reading:any,comparisons:any[]
   if(!belongs)continue;
   const origins=[...(reading.fieldOrigins?.[c.field]||[]),...(reading.digitalFieldOrigins?.[c.field]||[])];
   const candidates=origins.map((o:any)=>o.page);
+  if(!candidates.some(Number.isInteger)){
+   // An excerpt already tied to another field can locate the same labelled
+   // block. It locates a page; it does not confirm the new field.
+   for(const hint of Object.values(reading.fieldOrigins||{}).flat() as any[])
+    if(Number.isInteger(hint.page)&&typeof hint.excerpt==='string'&&fieldsFromLines(hint.excerpt.split(/\r?\n/))[c.field]?.some(v=>plausibleFieldValue(c.field,v)))candidates.push(hint.page);
+  }
+  if(!candidates.some(Number.isInteger)&&c.reviewReason?.code==='missing_provenance'&&reading.fields?.[c.field]?.some((v:string)=>plausibleFieldValue(c.field,v))&&Number.isInteger(reading.pages)&&reading.pages>1&&reading.pages<=200){
+   // Legacy readings lost all page locators. Revisit the known complete
+   // document progressively (the worker still reads at most two pages/cycle).
+   for(let page=1;page<=reading.pages;page++)candidates.push(page);
+  }
   if(!candidates.length&&(reading.pages===1||/\.(png|jpe?g|webp|bmp)$/i.test(name)))candidates.push(1);
   for(const page of candidates){
    if(!Number.isInteger(page)||page<1||page>200||reading.pages&&page>reading.pages)continue;
@@ -44,21 +56,21 @@ export function mergeTargetedReading(previous:any,next:any,target:Target,at=new 
   const rawExisting=previous.fields?.[key]||[];
   const existing=rawExisting.filter((v:string)=>plausibleFieldValue(key,v));
   // Preserve conflicting observations; a reread is not a correction or human approval.
-  if(existing.length&&existing.some((v:string)=>!sameRequestedValue(key,v,values[0])))continue;
+  if(existing.length&&!existing.some((v:string)=>sameRequestedValue(key,v,values[0])))continue;
   const excerpt=fieldExcerpt(next.text,values);
   if(!excerpt)continue;
   merged.fields[key]=existing.length?existing:values;
   if(rawExisting.length&&!existing.length)merged.targetedInvalidValues={...merged.targetedInvalidValues,[key]:rawExisting};
   merged.fieldOrigins[key]=[...(previous.fieldOrigins?.[key]||[]),{value:values[0],page:target.page,excerpt,method:'Releitura direcionada'}];
-  // Only the non-OCR Docling pipeline supplies this flag. Native PDF characters
+  // Only native PDF pipelines supply this flag. Selectable characters
   // retain their own provenance, independently of matching the GLPI reference.
-  if(next.nativeText===true&&next.method==='Docling — estrutura do PDF'&&!(previous.digitalFields?.[key]||[]).some((v:string)=>!sameRequestedValue(key,v,values[0]))){
+  if(next.nativeText===true&&['Docling — estrutura do PDF','PDF — camada digital da página'].includes(next.method)&&!(previous.digitalFields?.[key]||[]).some((v:string)=>!sameRequestedValue(key,v,values[0]))){
    merged.digitalFields={...merged.digitalFields,[key]:values};
-   merged.digitalFieldOrigins={...merged.digitalFieldOrigins,[key]:[...(previous.digitalFieldOrigins?.[key]||[]),{value:values[0],page:target.page,excerpt,reader:'Docling'}]};
+   merged.digitalFieldOrigins={...merged.digitalFieldOrigins,[key]:[...(previous.digitalFieldOrigins?.[key]||[]),{value:values[0],page:target.page,excerpt,reader:next.method}]};
   }
   accepted.push(key);
  }
- if(accepted.length)merged.targetedReadings=[...(previous.targetedReadings||[]),{page:target.page,fields:accepted,text:next.text,method:next.method,confidence:next.confidence,verifiedFields:next.verifiedFields,fieldConfidence:next.fieldConfidence}];
+ if(accepted.length)merged.targetedReadings=[...(previous.targetedReadings||[]),{page:target.page,fields:accepted,text:next.text,method:next.method,ocrEngine:next.ocrEngine,confidence:next.confidence,verifiedFields:next.verifiedFields,fieldConfidence:next.fieldConfidence}];
  // Original confidence, method, completion and approval flags are intentionally preserved.
  return merged;
 }
