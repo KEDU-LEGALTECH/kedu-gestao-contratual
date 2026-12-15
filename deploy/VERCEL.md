@@ -473,3 +473,30 @@ Nenhum original, objeto do Storage, hash do documento, chamado, status, aprovaç
 ou contador de tentativas é alterado. Não há nova frequência, tempo de execução,
 serviço pago ou credencial. Após o merge, conferir o próximo lote automático e
 a contagem real de pendências; este ajuste não significa que a fila já zerou.
+
+### Conferências parciais e prévia de homologação
+
+A versão `v66-field-provenance-and-model-review` recalcula as demandas abertas.
+Ela reconhece AG/CC em blocos bancários e cidade/estado por extenso na qualificação;
+não usa a referência GLPI para preencher o valor extraído. Uma qualificação que
+identifica apenas Kedu não apaga os campos rotulados da outra parte.
+
+Releituras de percentuais podem aproveitar o consenso documentado de dois leitores,
+inclusive em regiões com média baixa, mantendo rótulo, página e trechos. Um passe
+isolado ou coincidência com o GLPI não basta. A recuperação tenta primeiro os
+caracteres digitais da página, sem OCR. Falta de origem em leitura antiga permite
+revisitar progressivamente as páginas conhecidas, com o mesmo limite de duas
+páginas por demanda e ciclo. Referências ambíguas ou inválidas continuam pendentes.
+Uma nova versão de recuperação permite uma retomada das tentativas antigas,
+preservando o histórico e os limites normais de execução e repetição.
+
+O registro de aprovação dos modelos está documentado em
+[`docs/homologacao-modelos.md`](../docs/homologacao-modelos.md). A migração `024.sql`
+cria apenas a tabela de prévias de revisão do Kedu; não homologa modelos. A pessoa
+responsável deve informar a referência real e confirmar a versão/hash no portal.
+
+Na cópia consistente de produção capturada em 15/12/2026, a simulação inicial
+abrangeu 32 conferências parciais (a fila estava mudando durante as leituras).
+Sem OCR adicional, duas passaram a Sem erros e duas a Aguardando correção porque
+divergências documentais ganharam evidência. Os demais casos não foram aprovados
+artificialmente. Esse é resultado de simulação, não redução aplicada em produção.

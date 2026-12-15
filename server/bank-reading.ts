@@ -79,12 +79,14 @@ export function bankFields(source:string):Fields {
  // Inline label block, possibly inside a contract paragraph.
  for(const block of text.matchAll(/\bBANCO\s*:/gi)){
   const part=text.slice(block.index,block.index+420).split(/\n\s*\n/)[0];
-  const label=(name:string)=>new RegExp(`\\b${name}\\s*:\\s*([^\\n]*?)\\s*(?=\\b(?:AG[ÊE]NCIA|CONTA(?: CORRENTE)?|TITULAR(?: DA CONTA|IDADE)?|CNPJ\\/CPF|CPF\\/CNPJ|PIX|CHAVE PIX)\\s*:|\\n|$)`,'i').exec(part)?.[1];
-  const bank=label('BANCO'),agency=label('AG[ÊE]NCIA'),account=label('CONTA(?: CORRENTE)?'),owner=/\bTITULAR(?: DA CONTA|IDADE)?\s*:\s*([^\n]+(?:\n\s*[^\n:]+?(?=\s*\b(?:CNPJ\/CPF|CPF\/CNPJ|PIX|CHAVE PIX|AG[ÊE]NCIA|CONTA)\s*:))?)/i.exec(part)?.[1]?.split(/\s*\b(?:AG[ÊE]NCIA|CONTA(?: CORRENTE)?|TITULAR(?: DA CONTA|IDADE)?|CNPJ\/CPF|CPF\/CNPJ|PIX|CHAVE PIX)\s*:/i)[0],document=label('(?:CNPJ\\/CPF|CPF\\/CNPJ)');
+  const agencyLabel='(?:AG[ÊE]NCIA|AG\\.?)',accountLabel='(?:CONTA(?: CORRENTE)?|C\\/C|CC\\.?)';
+  const labels=`(?:${agencyLabel}|${accountLabel}|TITULAR(?: DA CONTA|IDADE)?|CNPJ\\/CPF|CPF\\/CNPJ|PIX|CHAVE PIX)`;
+  const label=(name:string)=>new RegExp(`\\b${name}\\s*:\\s*([^\\n]*?)\\s*(?=\\b${labels}\\s*:|\\n|$)`,'i').exec(part)?.[1]?.replace(/[\s/|]+$/,'');
+  const bank=label('BANCO'),agency=label(agencyLabel),account=label(accountLabel),owner=/\bTITULAR(?: DA CONTA|IDADE)?\s*:\s*([^\n]+(?:\n\s*[^\n:]+?(?=\s*\b(?:CNPJ\/CPF|CPF\/CNPJ|PIX|CHAVE PIX|AG[ÊE]NCIA|CONTA)\s*:))?)/i.exec(part)?.[1]?.split(new RegExp(`\\s*\\b${labels}\\s*:`,'i'))[0],document=label('(?:CNPJ\\/CPF|CPF\\/CNPJ)');
   if(!agency&&!account)continue;
   if(bank&&/\p{L}/u.test(bank))add('banco',bank.replace(/[\s,;.]+$/,''));
   if(agency&&/^\d{1,6}(?:\s*-\s*[\dXx])?$/.test(agency.trim()))add('agencia',agency.replace(/\s/g,''));
-  if(account&&/^\d{1,15}(?:\s*-\s*[\dXx])?$/.test(account.trim()))add('conta',account.replace(/\s/g,''));
+  if(account&&/^\d{1,15}(?:\.\d{3})*(?:\s*-\s*[\dXx])?$/.test(account.trim()))add('conta',account.replace(/\s/g,''));
   if(owner)add('titularConta',holder(owner));
   const number=document&&/^[\d.\/\-\s]{11,20}/.exec(document)?.[0];
   if(number&&validDocument(number))add('documentoTitular',documentMask(digits(number)));

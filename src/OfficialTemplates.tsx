@@ -18,6 +18,8 @@ export function OfficialTemplates({ data, can, action, api, busy }: Props) {
     [attested, setAttested] = useState(false),
     [error, setError] = useState("");
   const [search,setSearch]=useState(""),[readiness,setReadiness]=useState("");
+  const [reviewPreviews,setReviewPreviews]=useState<Record<string,string>>({});
+  const selected=items.find(t=>t.version_id===target);
   useEffect(() => {
     let active=true;
     setError("");
@@ -42,6 +44,7 @@ export function OfficialTemplates({ data, can, action, api, busy }: Props) {
         sistema preencha e confira cada campo; o texto é copiado da fonte e verificado palavra por palavra. Antes de
         gerar minutas para assinatura, o Jurídico precisa conferir uma prévia e homologar a versão exata.
       </p>
+      <p className="muted">Se o modelo já foi aprovado, registre a referência dessa aprovação na versão correspondente. Prepare a prévia aqui, sem criar uma demanda nem usar dados reais, confira o arquivo e informe a ata, parecer ou chamado que identifica a decisão do responsável. A aprovação do arquivo original do Canva não se transfere automaticamente a uma adaptação diferente.</p>
       </details>
       {error && <p className="inline-warning">{error}</p>}
       {items.filter(t=>(!search||[t.name,t.document_type,t.subtype,t.modality].join(" ").toLocaleLowerCase("pt-BR").includes(search.toLocaleLowerCase("pt-BR")))&&(!readiness||(readiness==="ready"?t.homologated_at&&!t.inactive:readiness==="pending"?!t.homologated_at&&!t.inactive:t.inactive))).map((t) => (
@@ -59,6 +62,7 @@ export function OfficialTemplates({ data, can, action, api, busy }: Props) {
                 ? `Homologado por ${t.homologated_by}: ${t.homologation_reference}`
                 : "Pendente de homologação"}
             </small>
+            <small className="template-hash">SHA-256 desta versão: <code>{t.template_hash}</code></small>
             {t.source_url?.startsWith("https://") && (
               <a href={t.source_url} target="_blank" rel="noreferrer noopener">
                 Fonte no Canva <ExternalLink size={12} aria-hidden="true" />
@@ -71,34 +75,41 @@ export function OfficialTemplates({ data, can, action, api, busy }: Props) {
           {can("files") && <a className="secondary" href={`/api/templates/${t.version_id}/editable`}>Baixar DOCX editável</a>}
           {can("files") && <TemplateViewer id={t.version_id} api={api}/>}
           {can("legal") && !t.homologated_at && !t.inactive && (
-            <button className="secondary" onClick={() => setTarget(target === t.version_id ? "" : t.version_id)}>
-              Homologar
+            <>
+            <button className="secondary" disabled={busy} onClick={()=>action(async()=>{const result=await api('/templates/'+t.version_id+'/review-preview',{});setReviewPreviews(previous=>({...previous,[t.version_id]:result.download}));},'Prévia de homologação preparada, sem dados de demanda. Baixe e confira o arquivo antes de registrar a aprovação.')}>Preparar prévia para homologação</button>
+            {(reviewPreviews[t.version_id]||t.review_preview)&&<a className="secondary" href={reviewPreviews[t.version_id]||`/api/templates/${t.version_id}/review-preview/download`}>Baixar prévia — não assinar</a>}
+            <button className="secondary" onClick={() => {setTarget(target === t.version_id ? "" : t.version_id);setReference('');setAttested(false);}}>
+              Registrar aprovação
             </button>
+            </>
           )}
         </div>
       ))}
-      {target && (
+      {selected && (
         <form
           className="homologation"
           onSubmit={(e) => {
             e.preventDefault();
+            let saved=false;
             action(
-              () => api("/templates/" + target + "/homologate", { reference, attested }),
+              async () => {await api("/templates/" + target + "/homologate", { reference, attested,expected_hash:selected.template_hash });saved=true;},
               "Versão homologada. A homologação vale apenas para este arquivo e não pode ser desfeita.",
-            ).then(() => setTarget(""));
+            ).then(() => {if(saved){setTarget("");setReference('');setAttested(false);}});
           }}
         >
           <h3>Homologação jurídica</h3>
+          <p><strong>{selected.name} · Versão {selected.version}</strong></p>
+          <p className="template-hash">SHA-256: <code>{selected.template_hash}</code></p>
+          {!selected.previews&&!selected.review_preview&&!reviewPreviews[selected.version_id]&&<p className="inline-warning">Prepare e baixe a prévia desta versão antes de registrar sua aprovação. Não é necessário criar uma demanda.</p>}
           <label>
             Referência da homologação (ata, parecer, chamado)
             <input value={reference} onChange={(e) => setReference(e.target.value)} minLength={10} required />
           </label>
           <label className="checkbox">
             <input type="checkbox" checked={attested} onChange={(e) => setAttested(e.target.checked)} />
-            Comparei a prévia gerada com o modelo do Canva (cláusulas, campos, ordem e layout) e aprovo esta versão
-            exata para gerar minutas.
+            Confirmo que o responsável jurídico conferiu esta versão e sua prévia (cláusulas, campos, ordem e layout), e que a aprovação identificada na referência abrange exatamente este arquivo.
           </label>
-          <button className="primary" disabled={busy || !attested}>
+          <button className="primary" disabled={busy || !attested || reference.trim().length<10 || !(selected.previews||selected.review_preview||reviewPreviews[selected.version_id])}>
             Registrar homologação
           </button>
         </form>
