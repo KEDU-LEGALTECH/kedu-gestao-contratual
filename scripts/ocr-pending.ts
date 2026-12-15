@@ -5,12 +5,16 @@ import postgres from "postgres";
 import {pendingOcrWork} from "../server/ocr-health.js";
 import {postgresSql} from "../server/sql.js";
 import { supabaseConfig } from "../server/supabase-config.js";
+import {recoverReadingUnicode} from '../server/reading-unicode-recovery.js';
 
 const schema = process.env.KEDU_PG_SCHEMA || "kedu";
 if (!/^[a-z_][a-z0-9_]{0,62}$/.test(schema)) throw Error("KEDU_PG_SCHEMA inválido.");
 const config = supabaseConfig(process.env);
 const pg = postgres(config.connection, { ssl: config.ssl as any, max: 1, onnotice: () => {}, connection: { search_path: schema } });
 try {
+  // Repair legacy derived JSON before the read-only queue query uses jsonb.
+  // Idempotent and schema-local; archives old metadata, never edits originals.
+  await recoverReadingUnicode(postgresSql(pg));
   const work=await pg.begin('read only', async tx=>pendingOcrWork(postgresSql(tx as any)));
   const n=work.length,files=work.filter(w=>w.kind==='file').length,targets=work.filter(w=>w.kind==='targeted').length;
   console.log(`Pendências de OCR: ${files} arquivo(s), ${targets} demanda(s) com releitura direcionada`);

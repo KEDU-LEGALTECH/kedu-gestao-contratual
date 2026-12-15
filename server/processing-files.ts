@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { sql } from "./db.js";
 import { contentType, storagePath } from "./object-path.js";
 import { supabaseConfig } from "./supabase-config.js";
+import {compatibleReadingJson} from './reading-unicode.js';
 
 /** Attachments read from tickets. SQLite keeps them in processing_files.bytes. On PostgreSQL that column
  * stays empty and the bytes live in object storage under their SHA-256, with bytes_sha256, bytes_size and
@@ -110,7 +111,7 @@ type ProcessingFile = { id: string; demand_id: string; document_id: string; tick
 /** Inserts a processing file; upsert replaces the same document of the same ticket version. */
 export async function saveProcessingFile(file: ProcessingFile, upsert = false) {
   const columns = ["id", "demand_id", "document_id", "ticket_hash", "name", "mime", "bytes", "extracted", "problem", "created"];
-  const values: unknown[] = [file.id, file.demand_id, file.document_id, file.ticket_hash, file.name, file.mime, file.bytes, file.extracted, file.problem, file.created];
+  const values: unknown[] = [file.id, file.demand_id, file.document_id, file.ticket_hash, file.name, file.mime, file.bytes, compatibleReadingJson(file.extracted), file.problem, file.created];
   if (external()) {
     const hash = file.bytes.length ? sha256(file.bytes) : null;
     if (hash) await objectStore().put(hash, file.bytes);

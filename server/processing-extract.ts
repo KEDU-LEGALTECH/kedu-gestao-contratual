@@ -46,6 +46,9 @@ export function fieldsFromRows(rows:string[][]) {
  return fields;
 }
 export function normalizeValue(key:string,value:string) {
+ // A replacement character marks an unreadable code point, not punctuation to
+ // discard from a document number or a name. Keep the field inconclusive.
+ if (/\u0000|\uFFFD|[\uD800-\uDFFF]/u.test(value)) return '';
  let s=value.trim().replace(/^[:\s]+/,"");
  if(key==='banco')s=s.split(/\s+(?:Ocorrer[áa]\s+em|O\s+pagamento\s+ser[áa]|Datas\s+e\s+Porcentagens)\b/i)[0].trim();
  if(key==='cidade')s=s.split(/\s+(?:UF|ESTADO|INSCRI[ÇC][ÃA]O MUNICIPAL|CEP)\s*:/i)[0].trim();

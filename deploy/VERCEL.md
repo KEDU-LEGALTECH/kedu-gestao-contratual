@@ -447,3 +447,29 @@ medição, não garantia de fila estática ou de leitura concluída após o merg
 O ajuste reutiliza o workflow público e seus limites, sem aumentar frequência,
 duração ou continuação dos lotes e sem ativar serviços pagos. Após o merge,
 acompanhar o próximo lote existente e conferir contagens e motivos finais.
+
+### Recuperação de Unicode nas leituras
+
+O PostgreSQL rejeita `\u0000` e substitutos UTF-16 isolados ao converter texto
+JSON para `jsonb` (erro `22P05`). O leitor substitui somente esses caracteres
+nos metadados derivados por `�`, sem juntar palavras ou dígitos. Acentos, emoji,
+escapes literais, páginas pendentes e flags de cobertura são preservados.
+Um campo que contenha o marcador permanece inconclusivo: a normalização não
+remove o caractere para fabricar um identificador válido. A etiqueta v65
+recalcula as conferências pelos ciclos já existentes.
+
+Antes da consulta da fila no preflight e na abertura da conexão do portal,
+`recoverReadingUnicode` recupera extrações, páginas em cache e resultados
+afetados, dentro de uma transação e do esquema configurado. Cada JSON anterior
+fica arquivado em base64 com hashes antes/depois em
+`settings/readingUnicodeRecovery:v1:<hash>`. Esse arquivo de auditoria contém
+dados documentais: deve permanecer privado no banco, sem exportação para logs.
+O procedimento é idempotente, não transfere confirmações humanas para outro
+hash e invalida a conferência derivada dos arquivos recuperados para recálculo.
+Se um lote antigo ainda gravar um valor inválido, a próxima inicialização volta
+a recuperá-lo; o registro de auditoria não impede a nova verificação.
+
+Nenhum original, objeto do Storage, hash do documento, chamado, status, aprovação
+ou contador de tentativas é alterado. Não há nova frequência, tempo de execução,
+serviço pago ou credencial. Após o merge, conferir o próximo lote automático e
+a contagem real de pendências; este ajuste não significa que a fila já zerou.

@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "git": {"deploymentEnabled": {"codex/limpeza-conservadora": false, "codex/corrige-ts2688-vercel": false, "codex/corrige-parciais-registros": false}},
+  "git": {"deploymentEnabled": {"codex/limpeza-conservadora": false, "codex/corrige-ts2688-vercel": false, "codex/corrige-parciais-registros": false, "codex/corrige-unicode-ocr": false}},
   "regions": ["yul1"],
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
