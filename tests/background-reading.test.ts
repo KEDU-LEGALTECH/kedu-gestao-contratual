@@ -1,6 +1,6 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {mkdtempSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createHash} from 'node:crypto';
-import {backgroundReadingImage,readingImage,multiframeReadingImage,faintBarcodeReadingImage} from './reading-fixtures.js';
+import {backgroundReadingImage,readingImage,readingPdf,multiframeReadingImage,faintBarcodeReadingImage} from './reading-fixtures.js';
 import {backgroundImageReading} from '../server/image-content.js';
 import {readProcessingFile} from '../server/file-reading.js';
 import {contractReadingScope} from '../server/contract-reading-scope.js';
@@ -51,4 +51,16 @@ test('fluxo oficial mantém fundo como apoio e contrato vazio como pendência, s
   else assert.equal(result.files.find((f:any)=>f.id===did+'-f').readingScope,'support');
   assert.equal((await sql.one('SELECT count(*) n FROM processing_file_reviews WHERE file_id=?',did+'-f')).n,0);
  }
+});
+test('PDF genérico parcialmente lido continua a leitura integral em vez de retornar à identificação da capa',async()=>{
+ const {sql,now}=await import('../server/db.js');const {processContract}=await import('../server/contract-processing.js');const {saveProcessingFile,fileBytes}=await import('../server/processing-files.js');
+ await sql.run("INSERT INTO users VALUES('partial-user','Teste','partial@test.local','Administrador','unused')");
+ await sql.run("INSERT INTO demands(id,glpi_id,type,stage,priority,owner,due,data,created) VALUES('partial-generic','partial-ticket','A classificar','Recebido','Normal','partial-user','','{}',?)",now());
+ const raw={externalId:'partial-ticket',title:'Análise contratual',content:'<p>CNPJ: 11.444.777/0001-61</p>',documents:[{id:'2',name:'anexo.pdf'}],documentsAvailable:true,followups:[],groups:[],status:'2'};
+ await sql.run("INSERT INTO glpi_tickets VALUES('partial-ticket','real',?,'2','partial-hash',?,'{}','vinculado','partial-generic',?,?,NULL)",raw.title,JSON.stringify(raw),now(),now());
+ const bytes=readingPdf(false,2,true),previous={version:4,text:'Documento recebido para avaliação interna. A identificação do conteúdo depende das páginas seguintes.',fields:{},method:'PDF com OCR',pages:2,completedPages:[1],pendingPages:[2],incomplete:true,awaitingOcr:true,triageOnly:false};
+ await saveProcessingFile({id:'partial-generic-file',demand_id:'partial-generic',document_id:'2',ticket_hash:'partial-hash',name:'anexo.pdf',mime:'application/pdf',bytes,extracted:JSON.stringify(previous),problem:'',created:now()});
+ await processContract('partial-generic',null,async()=>{throw Error('Não deveria baixar novamente');});
+ const file=await sql.one("SELECT * FROM processing_files WHERE id='partial-generic-file'"),reading=JSON.parse(file.extracted);
+ assert.notEqual(reading.triageOnly,true);assert.equal(reading.incomplete,false);assert.equal(reading.pages,2);assert.deepEqual(reading.fields.cnpj,['11.444.777/0001-61']);assert.deepEqual(await fileBytes(file),bytes);
 });

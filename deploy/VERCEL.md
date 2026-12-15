@@ -522,3 +522,8 @@ original e versão do leitor, sem duplicar fingerprints. Isso evita consumir uma
 tentativa sem avanço quando o arquivo ainda preserva a extração anterior, mas o
 cache já recebeu páginas novas. Tentativas falhas e páginas de outros originais
 não contam como progresso. Esse controle não confirma campos nem libera assinatura.
+
+Uma leitura parcial ou aguardando OCR de arquivo genérico também retoma a leitura
+integral, em vez de voltar à identificação inicial da capa. As páginas já salvas
+permanecem disponíveis e um contrato encontrado nas páginas seguintes volta ao
+fluxo normal de conferência.

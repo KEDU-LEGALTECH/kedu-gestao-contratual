@@ -573,7 +573,7 @@ export async function processContract(did:string,userId:string|null=null,downloa
     // A changed ticket can retain the exact same attachment. Verify current GLPI bytes before reuse.
     if(previous&&!previous.problem&&storedHash(previous)===sha256(file.bytes)&&!contractReadingScope(file.name,{byteLength:file.bytes.length,extracted:previous.extracted}).needsWork){extracted=JSON.parse(previous.extracted);reusedFrom=previous.id;}
     // An inconclusive identification is followed by a full reading, never by the same identification again.
-    else if(scope.kind==='contract'||(!!cached&&readingSnapshot(cached.extracted).triageOnly===true))extracted={...await readProcessingFile(file.bytes,file.name,undefined,false,readingOptions),contractIdentified:!!cached&&readingSnapshot(cached.extracted).contractIdentified===true};
+    else if(scope.kind==='contract'||(!!cached&&needsDeferredOcr(cached.extracted)))extracted={...await readProcessingFile(file.bytes,file.name,undefined,false,readingOptions),contractIdentified:!!cached&&readingSnapshot(cached.extracted).contractIdentified===true};
     else {
      const detected=readingFilename(file.bytes,file.name);
      const preview=/\.(pdf|png|jpe?g|webp|tiff?|bmp|gif)$/i.test(detected)
