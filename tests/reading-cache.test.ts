@@ -18,7 +18,8 @@ test("leitura repetida do mesmo original reutiliza o resultado sem guardar falha
  assert.deepEqual(second.fields,first.fields);assert.equal(second.text,first.text);assert.equal(second.timings?.cacheHit,true);
  assert.ok(first.timings&&first.timings.queueMs>=0&&first.timings.readMs>=0&&first.timings.shutdownMs>=0);
  const blank=await readProcessingFile(readingImage(true).toBuffer("image/png"),"branco.png");
- assert.notEqual(blank.problem,"");
+ assert.equal(blank.decorative,true);assert.deepEqual(blank.fields,{});
+ const failed=await readProcessingFile(Buffer.from('imagem inválida'),'invalido.png');assert.notEqual(failed.problem,'');
  const db=new DatabaseSync(process.env.READING_CACHE_PATH!,{readOnly:true});
  try{assert.equal((db.prepare("SELECT count(*) n FROM readings").get() as any).n,1);}
  finally{db.close();}

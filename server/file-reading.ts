@@ -15,9 +15,10 @@ import {recoverTextFields} from './text-recovery.js';
 import type {Sql} from './sql.js';
 import {paddleRuntimePath,readerAvailable} from './paddle-ocr.js';
 import {compatibleReadingJson} from './reading-unicode.js';
+import {backgroundImageReading} from './image-content.js';
 export const readerVersion=4;
 export const supportedReading=/\.(docx|doc|pdf|png|jpe?g|webp|tiff?|bmp|gif|txt|csv|odt|xlsx|pptx)$/i;
-export type Reading={version:number;text:string;fields:Record<string,string[]>;problem:string;method:string;needsReview:boolean;incomplete?:boolean;completedPages?:number[];pendingPages?:number[];confidence?:number;fieldConfidence?:Record<string,number>;pages?:number;formulaCount?:number;warnings?:string[];verifiedFields?:string[];digitalFields?:Record<string,string[]>;tableFields?:Record<string,string[]>;ocrEngine?:string;preprocessing?:string[];calculatedFields?:Record<string,string[]>;transient?:boolean;awaitingOcr?:boolean;fieldOrigins?:Record<string,{value:string;page:number;excerpt:string}[]>;timings?:{queueMs:number;readMs:number;shutdownMs:number;totalMs:number;cacheHit?:boolean};pageAttempt?:import("./pdf-page-recovery.js").PageAttempt};
+export type Reading={version:number;decorative?:boolean;text:string;fields:Record<string,string[]>;problem:string;method:string;needsReview:boolean;incomplete?:boolean;completedPages?:number[];pendingPages?:number[];confidence?:number;fieldConfidence?:Record<string,number>;pages?:number;formulaCount?:number;warnings?:string[];verifiedFields?:string[];digitalFields?:Record<string,string[]>;tableFields?:Record<string,string[]>;ocrEngine?:string;preprocessing?:string[];calculatedFields?:Record<string,string[]>;transient?:boolean;awaitingOcr?:boolean;fieldOrigins?:Record<string,{value:string;page:number;excerpt:string}[]>;timings?:{queueMs:number;readMs:number;shutdownMs:number;totalMs:number;cacheHit?:boolean};pageAttempt?:import("./pdf-page-recovery.js").PageAttempt};
 export function readingFailure(problem:string):Reading{return {version:readerVersion,text:"",fields:{},problem,method:"inconclusiva",needsReview:false};}
 /** A scan or image on a host without PaddleOCR: not a failure of the file, it waits for the OCR reader. */
 export const awaitingOcrReading=():Reading=>({...readingFailure("Aguardando leitura com OCR: este arquivo é imagem ou digitalização e será lido em uma rodada automática de OCR. O original está disponível para consulta."),awaitingOcr:true});
@@ -53,6 +54,10 @@ async function readSingleFile(bytes:Buffer,name:string,region:ReadingRegion|unde
  const detected=readingFilename(bytes,name);if(detected!==name)name=name.replace(/\.[^./\\]+$/,'')+'.'+detected.split('.').pop();
  if(region && (!validReadingRegion(region)||!/\.(pdf|png|jpe?g|webp|tiff?|bmp|gif)$/i.test(name)))return readingFailure('Selecione uma região válida de um PDF ou imagem.');
  if(!supportedReading.test(name))return readingFailure("Formato sem leitor disponível. O original foi preservado; envie PDF, imagem, Word, ODT, XLSX, PPTX, TXT ou CSV para análise.");
+ // Inspect the whole original only; an empty crop must never classify a document.
+ if(/\.(png|jpe?g|webp|tiff?|bmp|gif)$/i.test(name)&&(!region||region.identification&&region.page===1&&region.x===0&&region.y===0&&region.width===1&&region.height===1&&region.rotation===0)){
+  const background=await backgroundImageReading(bytes);if(background)return background;
+ }
  if(/\.docx$/i.test(name)){
   const extracted=extractProcessingFile(bytes,name);
   if(extracted.problem&&extracted.problem!=='O documento está vazio ou contém apenas imagens.')return {...extracted,version:readerVersion,method:'DOCX',needsReview:false};

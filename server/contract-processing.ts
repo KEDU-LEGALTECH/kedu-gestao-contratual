@@ -106,7 +106,7 @@ async function fingerprint(did:string) {
  ]);
  // Change this tag whenever a conferência rule changes: every open demand is then recalculated
  // by the next reading cycle, without anyone opening it.
- return sha256(Buffer.from(JSON.stringify(['v66-field-provenance-and-model-review',resolutions,d,templates,contracts,signed,confirmed])));
+ return sha256(Buffer.from(JSON.stringify(['v67-background-image-evidence',resolutions,d,templates,contracts,signed,confirmed])));
 }
 export async function processingSource(did:string) {
  const demand=await sql.one("SELECT * FROM demands WHERE id=?", did);
@@ -580,7 +580,7 @@ export async function processContract(did:string,userId:string|null=null,downloa
       :/\.docx$/i.test(detected)&&file.bytes.length<=20*1024*1024?extractProcessingFile(file.bytes,detected):/\.(doc|odt|txt)$/i.test(detected)?await readProcessingFile(file.bytes,detected,undefined,true,readingOptions):null;
      const likelyContractOnCover=preview&&!preview.problem&&/\.pdf$/i.test(detected)&&!isSupportDocument(file.name,preview.text||'')&&/\b(?:contratante|contratad[ao]|cedente|cessionaria|clausula|termo aditivo|aditamento|distrato|rescisao|confissao de divida|prestacao de servicos|clicksign|docusign|zapsign|d4sign|autentique)\b/i.test(preview.text||'');
      const fullRead=preview&&!preview.problem&&(isFilledContract(preview.text||'',file.name)||likelyContractOnCover)?await readProcessingFile(file.bytes,file.name,undefined,false,readingOptions):null;
-     extracted=fullRead&&isFilledContract(fullRead.text||'',file.name)
+     extracted=preview&&'decorative' in preview&&preview.decorative===true?{...preview,triageOnly:false}:fullRead&&isFilledContract(fullRead.text||'',file.name)
       ?{...fullRead,contractIdentified:true}
       :{...(fullRead||preview),version:readerVersion,text:(fullRead||preview)?.text?.slice(0,10000)||'',fields:{},problem:(fullRead||preview)?.problem||'',method:'Identificação inicial',needsReview:false,triageOnly:true};
     }
@@ -804,7 +804,7 @@ async function drainReadingQueue(deadline=Infinity) {
 }
 let scanningRecovery=false;
 // Serverless instances overlap: a running job is reclaimed only after outliving any invocation (800 s).
-const readingQueue=()=>durableQueue??=new ReadingJobQueue(sql,Date.now,role==='api'||deferredOcrWorker?20*60000:0,deferredOcrWorker?'v66-field-provenance-recovery':'');
+const readingQueue=()=>durableQueue??=new ReadingJobQueue(sql,Date.now,role==='api'||deferredOcrWorker?20*60000:0,deferredOcrWorker?'v67-background-image-recovery':'');
 /** A saved replacement is queued against the ticket, while its original stays immutable. */
 export async function queueCurrentReading(did:string,replacement=false){
  const {demand,ticket}=await processingSource(did);

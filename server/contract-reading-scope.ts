@@ -48,6 +48,9 @@ export function contractReadingScope(name:string,file?:Cached){
  if(reading.contractIdentified===true)return {kind:'contract' as const,needsWork:needsReadingRecovery(file)};
  if(isContractInstrument(name)&&(!text.trim()||reading.incomplete||reading.triageOnly))
   return {kind:'contract' as const,needsWork:reading.triageOnly===true||needsReadingRecovery(file)};
+ // A proved background is support unless it was itself supplied as a contract.
+ // A blank contract keeps the empty-source diagnostic, without endless OCR.
+ if(reading.decorative===true)return {kind:'support' as const,needsWork:false};
  if(!reading.triageOnly&&/\.(?:pdf|docx?|odt)$/i.test(name)&&text.trim().length>=40&&!file?.problem&&!reading.problem&&!reading.incomplete&&!reading.transient)
   return {kind:'support' as const,needsWork:false};
  if(!reading.triageOnly&&screenshotName.test(name.trim())&&text.trim().length>=20&&!file?.problem&&!reading.problem&&!reading.incomplete&&!reading.transient)

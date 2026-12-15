@@ -70,8 +70,10 @@ test("PDF digitalizado reutiliza páginas persistidas preservando os campos", as
   assert.deepEqual(resumed.fieldOrigins,first.fieldOrigins);
  } finally { db.close(); }
 });
-test("Arquivo vazio, falso PDF, formato desconhecido e imagem em branco não passam como corretos",async()=>{
- for(const [bytes,name] of [[Buffer.alloc(0),"vazio.pdf"],[Buffer.from("<html>erro</html>"),"falso.pdf"],[Buffer.from("teste"),"programa.exe"],[readingImage(true).toBuffer("image/png"),"branco.png"]] as const){const r=await readProcessingFile(bytes,name);assert.ok(r.problem,name);assert.equal(r.needsReview,false);}
+test("Arquivo vazio, falso PDF e formato desconhecido falham; fundo em branco não fornece campos",async()=>{
+ for(const [bytes,name] of [[Buffer.alloc(0),"vazio.pdf"],[Buffer.from("<html>erro</html>"),"falso.pdf"],[Buffer.from("teste"),"programa.exe"]] as const){const r=await readProcessingFile(bytes,name);assert.ok(r.problem,name);assert.equal(r.needsReview,false);}
+ const blank=await readProcessingFile(readingImage(true).toBuffer('image/png'),'branco.png');
+ assert.equal(blank.decorative,true);assert.equal(blank.text,'');assert.deepEqual(blank.fields,{});assert.equal(blank.needsReview,false);
 });
 test("TXT, CSV e ODT entram nas mesmas regras de extração",async()=>{
  for(const name of ["dados.txt","dados.csv"]){const r=await readProcessingFile(Buffer.from("CNPJ: 11.444.777/0001-61\nTaxa de remuneracao: 11,84%"),name);assert.equal(r.problem,"");assert.deepEqual(r.fields.remuneracao,["11,84%"]);}
