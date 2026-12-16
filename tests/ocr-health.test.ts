@@ -67,3 +67,18 @@ test('monitor conta alvo contratual real e remove reserva antiga após a tentati
   assert.equal((await sql.one("SELECT state FROM reading_jobs")).state,'retry','a medição não altera a reserva nem o documento');
  }finally{db.close();}
 });
+
+test('arquivo esgotado continua pendente, mas não reinstala OCR sem mudança na revisão do leitor',async()=>{
+ const {runnableOcrWork}=await import('../server/ocr-health.js');
+ const db=new DatabaseSync(':memory:'),sql=sqliteSql(db);
+ db.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE demands(id TEXT,glpi_id TEXT);CREATE TABLE glpi_tickets(external_id TEXT,hash TEXT);CREATE TABLE reading_jobs(demand_id TEXT,ticket_hash TEXT,state TEXT)");
+ try{
+  await sql.run("INSERT INTO demands VALUES('d','7')");await sql.run("INSERT INTO glpi_tickets VALUES('7','hash')");await sql.run("INSERT INTO reading_jobs VALUES('d','hash','exhausted')");
+  const work=[{demand_id:'d',created:'2026-12-15',kind:'file'}];
+  assert.equal((await runnableOcrWork(sql,work,'new-reader')).length,1,'leitor novo pode recuperar legado uma vez');
+  await sql.run("INSERT INTO settings VALUES('readingRecovery:d:hash',?)",JSON.stringify({version:'new-reader'}));
+  assert.equal((await runnableOcrWork(sql,work,'new-reader')).length,0);assert.equal(work.length,1,'pendência não desaparece do relatório');
+  assert.equal((await runnableOcrWork(sql,work,'next-reader')).length,1);
+  await sql.run("UPDATE reading_jobs SET state='queued'");assert.equal((await runnableOcrWork(sql,work,'new-reader')).length,1,'substituição ou retomada explícita continua elegível');
+ }finally{db.close();}
+});

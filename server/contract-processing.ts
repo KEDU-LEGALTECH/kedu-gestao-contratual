@@ -38,7 +38,7 @@ import {missingFieldEvidence} from './document-evidence.js';
 import {validateReadings} from './reading-validation.js';
 import {ReadingJobQueue} from './reading-job-queue.js';
 import {resolveReadingFailure,activeReadingFailure} from './reading-settlement.js';
-import {preservePreviousReading,needsDeferredOcr,preservedOcrReading,readingSnapshot} from './reading-recovery-policy.js';
+import {deferredRecoveryVersion,preservePreviousReading,needsDeferredOcr,preservedOcrReading,readingSnapshot} from './reading-recovery-policy.js';
 import {identityEvidence} from './identity-evidence.js';
 import {withDocumentAddress,hasDigitalField,qualifiedNameNeedsReview,digitalFieldOrigin,headerTradeName,legalFormReferenceNeedsReview,referenceTradeNameNeedsReview} from './comparison-evidence.js';
 import {recoverTextFields,labelledLocationExcerpt} from './text-recovery.js';
@@ -819,7 +819,7 @@ async function drainReadingQueue(deadline=Infinity) {
 }
 let scanningRecovery=false;
 // Serverless instances overlap: a running job is reclaimed only after outliving any invocation (800 s).
-const readingQueue=()=>durableQueue??=new ReadingJobQueue(sql,Date.now,role==='api'||deferredOcrWorker?20*60000:0,deferredOcrWorker?'v68-page-evidence-recovery':'',deferredOcrWorker?60000:10*60000);
+const readingQueue=()=>durableQueue??=new ReadingJobQueue(sql,Date.now,role==='api'||deferredOcrWorker?20*60000:0,deferredOcrWorker?deferredRecoveryVersion:'',deferredOcrWorker?60000:10*60000);
 /** A saved replacement is queued against the ticket, while its original stays immutable. */
 export async function queueCurrentReading(did:string,replacement=false){
  const {demand,ticket}=await processingSource(did);

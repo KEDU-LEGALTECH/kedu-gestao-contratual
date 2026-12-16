@@ -30,6 +30,17 @@ export async function pendingOcrWork(sql:Sql){
  });
  return [...files.map(f=>({demand_id:f.demand_id,created:f.created,kind:'file'})),...eligible.map(j=>({demand_id:j.demand_id,created:j.created,kind:'targeted'}))];
 }
+/** Pending is not runnable: keep exhausted originals in the report, but do not
+ * reinstall or invoke OCR again unless this reader revision has not tried them. */
+export async function runnableOcrWork(sql:Sql,work:Awaited<ReturnType<typeof pendingOcrWork>>,version:string){
+ const ids=[...new Set(work.map(w=>w.demand_id))];if(!ids.length)return [];
+ const rows=await sql.all(`SELECT j.demand_id,j.state,s.value FROM reading_jobs j
+ JOIN demands d ON d.id=j.demand_id JOIN glpi_tickets t ON t.external_id=d.glpi_id
+ LEFT JOIN settings s ON s.key='readingRecovery:'||j.demand_id||':'||j.ticket_hash
+ WHERE j.ticket_hash=t.hash AND j.demand_id IN (${ids.map(()=>'?').join(',')})`,...ids);
+ const exhausted=new Set(rows.filter(r=>r.state==='exhausted'&&r.value&&JSON.parse(r.value).version===version).map(r=>r.demand_id));
+ return work.filter(w=>!exhausted.has(w.demand_id));
+}
 export async function recordOcrMonitor(sql:Sql,event:'started'|'heartbeat'|'progress'|'completed'|'paused'|'failed',at=new Date().toISOString()){
  await sql.transaction(async()=>{
   const saved=await sql.one('SELECT value FROM settings WHERE key=?',monitorKey);

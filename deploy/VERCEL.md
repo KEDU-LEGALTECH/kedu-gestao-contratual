@@ -538,3 +538,5 @@ O worker mantém o limite existente de dez minutos por ciclo. Durante esse orça
 O monitor conta releitura direcionada apenas quando ainda existe um alvo elegível em contrato vigente. Uma reserva antiga não equivale a uma releitura pendente. Arquivos parciais continuam contabilizados mesmo sem alvos direcionados. Quando todas as demandas pendentes esgotaram tentativas, o alerta informa recuperação interna em vez de prometer outra rodada.
 
 Não se deve sincronizar repetidamente nem reenviar documentos para contornar página sem texto reconhecido. Preservar o original e a pendência; fila vazia não equivale a homologação jurídica ou ausência de divergências.
+
+A verificação inicial separa pendências visíveis de trabalhos executáveis (saída runnable). Quando só restam tarefas esgotadas pela mesma revisão, o workflow termina antes de instalar PaddleOCR; o contador de pendências permanece e o alerta exige recuperação interna. Uma revisão nova permite a retomada limitada já prevista.
