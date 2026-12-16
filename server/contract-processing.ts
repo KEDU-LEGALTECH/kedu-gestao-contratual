@@ -1,5 +1,8 @@
 import {writeAutomaticReading} from "./reading-write.js";
 import {recordOcrMonitor} from './ocr-health.js';
+import {waitForDeferredRetry} from './reading-cycle-wait.js';
+import {setTimeout as waitForRetry} from 'node:timers/promises';
+import {cachedPageEvidence,withCachedPageEvidence} from './reading-page-evidence.js';
 import {durablePageCoverage} from './reading-cache-progress.js';
 import {qualifiedCompanyName} from './qualification-reading.js';
 import {readingDoubt} from "./reading-doubt.js";
@@ -35,7 +38,7 @@ import {missingFieldEvidence} from './document-evidence.js';
 import {validateReadings} from './reading-validation.js';
 import {ReadingJobQueue} from './reading-job-queue.js';
 import {resolveReadingFailure,activeReadingFailure} from './reading-settlement.js';
-import {preservePreviousReading,needsDeferredOcr,preservedOcrReading,readingSnapshot} from './reading-recovery-policy.js';
+import {deferredRecoveryVersion,preservePreviousReading,needsDeferredOcr,preservedOcrReading,readingSnapshot} from './reading-recovery-policy.js';
 import {identityEvidence} from './identity-evidence.js';
 import {withDocumentAddress,hasDigitalField,qualifiedNameNeedsReview,digitalFieldOrigin,headerTradeName,legalFormReferenceNeedsReview,referenceTradeNameNeedsReview} from './comparison-evidence.js';
 import {recoverTextFields,labelledLocationExcerpt} from './text-recovery.js';
@@ -107,7 +110,7 @@ async function fingerprint(did:string) {
  ]);
  // Change this tag whenever a conferência rule changes: every open demand is then recalculated
  // by the next reading cycle, without anyone opening it.
- return sha256(Buffer.from(JSON.stringify(['v67-background-image-evidence',resolutions,d,templates,contracts,signed,confirmed])));
+ return sha256(Buffer.from(JSON.stringify(['v68-page-evidence-and-recovery',resolutions,d,templates,contracts,signed,confirmed])));
 }
 export async function processingSource(did:string) {
  const demand=await sql.one("SELECT * FROM demands WHERE id=?", did);
@@ -123,7 +126,7 @@ export async function ensureProcessing(did:string) {
 }
 async function filesFor(did:string,hash:string) {
  const prefix=hash+":correction:";
- const files=await sql.all(`SELECT id,demand_id,document_id,ticket_hash,name,mime,extracted,problem,created,${byteSizeSql()} AS byteLength,${byteHeadSql()} AS head FROM processing_files WHERE demand_id=? AND (ticket_hash=? OR substr(ticket_hash,1,?)=?) ORDER BY rowid DESC`, did, hash, prefix.length, prefix);
+ const files=await sql.all(`SELECT id,demand_id,document_id,ticket_hash,name,mime,extracted,problem,created,${sql.dialect==='postgres'?"CASE WHEN length(bytes)>0 THEN encode(sha256(bytes),'hex') ELSE bytes_sha256 END":"NULL"} AS originalHash,${byteSizeSql()} AS byteLength,${byteHeadSql()} AS head FROM processing_files WHERE demand_id=? AND (ticket_hash=? OR substr(ticket_hash,1,?)=?) ORDER BY rowid DESC`, did, hash, prefix.length, prefix);
  const seen=new Set<string>();
  return files.filter(f=>{
   if(seen.has(f.document_id))return false;
@@ -204,6 +207,9 @@ export async function buildProcessingPlan(did:string) {
   const reading=readingSnapshot(f.extracted);
   return !f.problem&&!reading.triageOnly&&isFilledContract(reading.text||'',f.name);
  });
+ const evidenceHashes=[...new Set(files.filter(f=>readingSnapshot(f.extracted).needsReview&&/^[a-f0-9]{64}$/.test(f.originalHash||'')).map(f=>f.originalHash))];
+ const evidenceRows=evidenceHashes.length?await sql.all(`SELECT original_hash,page,reading FROM reading_pages WHERE original_hash IN (${evidenceHashes.map(()=>'?').join(',')})`,...evidenceHashes):[];
+ const pageEvidence=new Map(files.map(f=>[f.id,cachedPageEvidence(evidenceRows.filter(r=>r.original_hash===f.originalHash),readerVersion,readingSnapshot(f.extracted).pages)]));
  const contractIds=new Set(files.map(f=>f.id));
  const currentDocuments=(raw.documents||[]).filter((doc:any)=>!superseded.has(String(doc.id)));
  const cachedByDocument=new Map(currentFiles.map(f=>[f.document_id,f]));
@@ -223,7 +229,7 @@ export async function buildProcessingPlan(did:string) {
  const expectedPartyName=request.razaoSocial?.length===1?request.razaoSocial[0]:request.nomeFantasia?.length===1?request.nomeFantasia[0]:undefined;
  const extractedByFile=new Map<string,any>();
  for(const f of files) {
-  const saved=readingSnapshot(f.extracted);
+  const saved={...readingSnapshot(f.extracted),pageReadings:pageEvidence.get(f.id)||[]};
   const savedFields={...saved.fields};
   if(savedFields.razaoSocial)savedFields.razaoSocial=savedFields.razaoSocial.map(qualifiedCompanyName).filter(Boolean);
   const fields={...savedFields,...recoverTextFields(saved.text||'',savedFields)};
@@ -231,7 +237,7 @@ export async function buildProcessingPlan(did:string) {
   const partyScope=scopePartyReading(enriched,expectedPartyCnpj,expectedPartyName);
   const externalParties=partyScope.parties.filter(p=>!ownIdentity('cnpj',p.cnpj));
   if(externalParties.length)filesWithQualifiedParties.add(f.id);
-  const extracted:any={...partyScope.reading,fields:withDocumentAddress(partyScope.reading.fields||{})};
+  const extracted:any=withCachedPageEvidence({...partyScope.reading,fields:withDocumentAddress(partyScope.reading.fields||{})},pageEvidence.get(f.id)||[]);
   extractedByFile.set(f.id,extracted);
   const role='document';
   const extractedHash=sha256(Buffer.from(f.extracted)),wholeReviewed=!!await sql.one('SELECT file_id FROM processing_file_reviews WHERE file_id=? AND extraction_hash=?', f.id, extractedHash);
@@ -380,7 +386,7 @@ export async function buildProcessingPlan(did:string) {
   }));
   const bankHolderContext=key==='razaoSocial'&&guided&&!guided.associated?distinctRequestedValues('titularConta',(candidates.titularConta||[]).map(c=>c.value)):[];
   const conflictingRates=['remuneracao','garantia','repasse','repasseSegundo','cashback'].includes(key)&&expected.length>1&&expected.every(value=>plausibleFieldValue(key,value))&&trustedReading&&!needsFieldReview;
-  const reviewReason=conflictingRates?{code:'reference_conflict',message:'O GLPI informa taxas diferentes para este campo. Confirme e registre qual taxa vale para a demanda antes de solicitar alteração do documento.'}:bankHolderContext.length===1?{code:'commercial_name_bank_holder',message:'O nome aparece no comunicado, mas não como razão social. O titular bancário declarado é '+bankHolderContext[0]+'. Confirme o vínculo entre o nome comercial e a pessoa jurídica; não foi presumida equivalência.'}:needsFieldReview||partlyMatches?comparisonReviewReason({referenceTradeName,referenceNameTypo:legalFormReferenceNeedsReview(key,found,expected),tradeName,guided:!!guided&&!guided.associated,qualifiedName:qualifiedNameNeedsReview(key,found,expected),conflictingValues:partlyMatches,readings:(candidates[key]||[]).map(c=>extractedByFile.get(c.fileId)||JSON.parse(files.find(f=>f.id===c.fileId)!.extracted)),field:key}):undefined;
+  const reviewReason=conflictingRates?{code:'reference_conflict',message:'O GLPI informa taxas diferentes para este campo. Confirme e registre qual taxa vale para a demanda antes de solicitar alteração do documento.'}:bankHolderContext.length===1?{code:'commercial_name_bank_holder',message:'O nome aparece no comunicado, mas não como razão social. O titular bancário declarado é '+bankHolderContext[0]+'. Confirme o vínculo entre o nome comercial e a pessoa jurídica; não foi presumida equivalência.'}:needsFieldReview||partlyMatches?comparisonReviewReason({partyUnresolved:(candidates[key]||[]).some(c=>issues.some(i=>i.field==='review:parties:'+c.fileId)),referenceTradeName,referenceNameTypo:legalFormReferenceNeedsReview(key,found,expected),tradeName,guided:!!guided&&!guided.associated,qualifiedName:qualifiedNameNeedsReview(key,found,expected),conflictingValues:partlyMatches,readings:(candidates[key]||[]).map(c=>extractedByFile.get(c.fileId)||JSON.parse(files.find(f=>f.id===c.fileId)!.extracted)),field:key}):undefined;
   if(reviewReason&&['reference_trade_name','reference_name_typo'].includes(reviewReason.code))for(const issue of issues.filter(i=>i.field===key))issue.message=reviewReason.message;
   // A figure read by OCR whose own spelled-out value, or a single commonly confused digit, points to the request.
   const sources=(candidates[key]||[]).map(c=>({c,reading:extractedByFile.get(c.fileId)||JSON.parse(files.find(f=>f.id===c.fileId)!.extracted)}));
@@ -813,7 +819,7 @@ async function drainReadingQueue(deadline=Infinity) {
 }
 let scanningRecovery=false;
 // Serverless instances overlap: a running job is reclaimed only after outliving any invocation (800 s).
-const readingQueue=()=>durableQueue??=new ReadingJobQueue(sql,Date.now,role==='api'||deferredOcrWorker?20*60000:0,deferredOcrWorker?'v67-background-image-recovery':'');
+const readingQueue=()=>durableQueue??=new ReadingJobQueue(sql,Date.now,role==='api'||deferredOcrWorker?20*60000:0,deferredOcrWorker?deferredRecoveryVersion:'',deferredOcrWorker?60000:10*60000);
 /** A saved replacement is queued against the ticket, while its original stays immutable. */
 export async function queueCurrentReading(did:string,replacement=false){
  const {demand,ticket}=await processingSource(did);
@@ -884,7 +890,10 @@ export async function runReadingCycle(budgetMs:number){
  await queue.recoverStale();
  if(!scanningRecovery){scanningRecovery=true;try{await scanDemands(deadline);}finally{scanningRecovery=false;}}
  await drainReadingQueue(deadline);
- return {paused:false,pending:(await sql.one("SELECT COUNT(*) n FROM reading_jobs WHERE state IN('queued','retry','running')")).n};
+ while(deferredOcrWorker&&await waitForDeferredRetry(await queue.nextDeferredAt(),deadline,{
+  now:Date.now,paused:recoveryPaused,heartbeat:()=>recordOcrMonitor(sql,'heartbeat'),sleep:ms=>waitForRetry(ms)
+ }))await drainReadingQueue(deadline);
+ return {paused:await recoveryPaused(),pending:(await sql.one("SELECT COUNT(*) n FROM reading_jobs WHERE state IN('queued','retry','running')")).n};
 }
 const sqliteSummary=`SELECT d.id AS demand_id,d.stage,t.hash,p.status,p.ticket_hash,p.revision,
   json_array_length(p.result,'$.issues') AS issues,

@@ -61,11 +61,11 @@ export function extractQualifiedParties(source:string,isOwn:(cnpj:string)=>boole
    const parts=address.split(/\s*,\s*/);
    const numero=/\bn\.?[º°o]\.?\s*(\d{1,6}[A-Za-z]?|S\/N)\b/i.exec(address)?.[1]||(/^\d{1,6}[A-Za-z]?$/.test(parts[1]||'')?parts[1]:undefined);
    const street=parts[0].replace(/\s+\d{1,6}[A-Za-z]?$/,'').trim();
-   if(/^(?:rua|r\.|av\.?|avenida|travessa|rodovia|estrada|alameda|pra[çc]a|quadra|largo)\b/i.test(street)&&street.length<=120)add('rua',street);
+   if(/^(?:rua|r\.?|av\.?|avenida|travessa|rodovia|estrada|alameda|pra[çc]a|quadra|largo|loteamento|conjunto|s[íi]tio|fazenda|povoado|distrito)(?=\s)/i.test(street)&&street.length<=120)add('rua',street);
    if(numero)add('numero',numero.toUpperCase());
    const cep=/\bCEP\s*:?\s*(\d{2}\.?\d{3}-?\d{3})\b/i.exec(address)?.[1]||/\b(\d{2}\.\d{3}-\d{3})\b/.exec(address)?.[1];
    if(cep){const d=digits(cep);add('cep',d.slice(0,5)+'-'+d.slice(5));}
-   const bairro=/\bbairro\s+(?!:)([^,;]{3,60})/i.exec(address)?.[1];
+   const bairro=/\bbairro\s*:?\s+([^,;]{3,60})/i.exec(address)?.[1];
    if(bairro)add('bairro',bairro);
    const named=/na cidade de\s+([^,;]{3,60}?)\s*,\s*Estado d[aeo]\s+([^,;]{2,30})/i.exec(address);
    const labelledUf=/\b(?:na\s+)?cidade\s+de\s+([\p{L}][\p{L} '\-]{2,60}?)\s*[-–—\/]\s*([A-Z]{2})\s*(?=,|;|\bCEP\b|$)/iu.exec(address);

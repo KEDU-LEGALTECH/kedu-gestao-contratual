@@ -1,6 +1,7 @@
 import {fieldsFromLines} from './processing-extract.js';
 import {sameRequestedValue,distinctRequestedValues} from './request-expectations.js';
 import {recoverTextFields} from './text-recovery.js';
+import {bankFields} from './bank-reading.js';
 import {withDocumentAddress} from './comparison-evidence.js';
 
 function labelledFields(text:string){
@@ -16,18 +17,24 @@ export function verifiedFieldEvidence(reading:any,key:string,value:string,role:s
  if(reading.problem||reading.incomplete||(reading.formulaCount||0)>0||['simulation','counterproposal','report'].includes(role))return false;
  if(!['razaoSocial','nomeFantasia','representanteNome','cep','cidade','estado','rua','numero','bairro','endereco','banco','agencia','conta','titularConta','remuneracao','repasse','garantia'].includes(key))return false;
  if(['remuneracao','repasse','garantia'].includes(key)&&(role!=='document'||!/^\d{1,3}(?:[.,]\d{1,2})?\s*%$/.test(value)))return false;
- const origin=reading.fieldOrigins?.[key]?.find((o:any)=>sameRequestedValue(key,o.value,value));
+ const origins=(reading.fieldOrigins?.[key]||[]).filter((o:any)=>sameRequestedValue(key,o.value,value));
+ // A saved page is evidence from this original, not a reason to repeat OCR.
+ // Check its own labelled text before a truncated legacy excerpt can reject it.
+ for(const page of [...(reading.targetedReadings||[]),...(reading.pageReadings||[])]){
+  if(!page.fields?.includes(key)||!Number.isInteger(page.page)||page.page<1||reading.pages&&page.page>reading.pages)continue;
+  if(origins.length&&!origins.some((o:any)=>o.page===page.page))continue;
+  if(verifiedFieldEvidence({...page,pages:1,fieldOrigins:{},targetedReadings:[],pageReadings:[]},key,value,role))return true;
+ }
+ const origin=origins.find((o:any)=>o.page);
  if(reading.pages!==1&&!origin?.page)return false;
  const text=origin?.excerpt||reading.text||'';
- if(['banco','agencia','conta','titularConta'].includes(key)&&role!=='bank'&&!/dados banc[áa]rios|titular(?:idade)? da conta/i.test(text))return false;
+ if(['banco','agencia','conta','titularConta'].includes(key)&&role!=='bank'&&!/dados banc[áa]rios|titular(?:idade)? da conta/i.test(text)){
+  const bank=bankFields(text);
+  if(bank[key]?.length!==1||!sameRequestedValue(key,bank[key][0],value))return false;
+ }
  const fields=labelledFields(text);
  const values=distinctRequestedValues(key,fields[key]||[]);
  if(values.length!==1||!sameRequestedValue(key,values[0],value))return false;
- // A targeted page has independent OCR evidence; it cannot promote the whole document.
- for(const targeted of reading.targetedReadings||[]){
-  if(!targeted.fields?.includes(key)||targeted.page!==origin?.page||!Number.isInteger(targeted.page))continue;
-  if(verifiedFieldEvidence({...targeted,pages:1,fieldOrigins:{},targetedReadings:[]},key,value,role))return true;
- }
  if(reading.verifiedFields?.includes(key)&&(reading.fieldConfidence?.[key]??reading.confidence??0)>=85)return true;
  // A low document-wide average must not hide a field independently read by
  // Tesseract and PaddleOCR. Each engine must yield one explicit, equal value.

@@ -1,3 +1,5 @@
+/** One bounded recovery of older OCR failures after a reader correction. */
+export const deferredRecoveryVersion='v68-page-evidence-recovery';
 /** A legacy completion flag cannot cancel an explicit list of unprocessed pages. */
 export const pendingCoverage=(reading:any)=>reading?.incomplete===true||Array.isArray(reading?.pendingPages)&&reading.pendingPages.some((p:any)=>Number.isInteger(p)&&p>=1&&(!reading.pages||p<=reading.pages));
 export function readingSnapshot(extracted:string){const reading=JSON.parse(extracted);return pendingCoverage(reading)?{...reading,incomplete:true}:reading;}

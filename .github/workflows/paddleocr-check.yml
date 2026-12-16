@@ -69,7 +69,7 @@ jobs:
           SUPABASE_CA_CERT: ${{ secrets.SUPABASE_CA_CERT }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: |
-          if [[ "$RUN_WORKER" != "true" ]]; then echo "pendentes=fixtures" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [[ "$RUN_WORKER" != "true" ]]; then echo "pendentes=fixtures" >> "$GITHUB_OUTPUT"; echo "runnable=fixtures" >> "$GITHUB_OUTPUT"; exit 0; fi
           if [[ -z "$KEDU_PG_SCHEMA" || -z "$SUPABASE_URL" || -z "$SUPABASE_STORAGE_BUCKET" || -z "$SUPABASE_DATABASE_URL" || -z "$SUPABASE_CA_CERT" || -z "$SUPABASE_SECRET_KEY" ]]; then
             echo "::error::Configuração incompleta no ambiente protegido de OCR."
             exit 1
@@ -77,19 +77,19 @@ jobs:
           node --import tsx scripts/ocr-pending.ts
       # Without files awaiting OCR, the run ends here instead of installing PaddleOCR.
       - uses: actions/setup-python@v6
-        if: ${{ steps.fila.outputs.pendentes != '0' }}
+        if: ${{ steps.fila.outputs.runnable != '0' }}
         with:
           python-version: '3.11'
-      - if: ${{ steps.fila.outputs.pendentes != '0' }}
+      - if: ${{ steps.fila.outputs.runnable != '0' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y libgl1 libglib2.0-0t64 libgomp1 fonts-liberation
           python -m pip install -r server/ocr/requirements.txt
           python -u server/ocr/worker.py --setup
-      - if: ${{ steps.fila.outputs.pendentes != '0' }}
+      - if: ${{ steps.fila.outputs.runnable != '0' }}
         run: node --import tsx scripts/check-paddleocr.ts
       - name: Processar a fila de OCR
-        if: ${{ env.RUN_WORKER == 'true' && steps.fila.outputs.pendentes != '0' }}
+        if: ${{ env.RUN_WORKER == 'true' && steps.fila.outputs.runnable != '0' }}
         env:
           NODE_ENV: production
           KEDU_ROLE: worker
@@ -109,7 +109,7 @@ jobs:
 
       - name: Conferir a fila após o OCR
         id: depois
-        if: ${{ env.RUN_WORKER == 'true' && steps.fila.outputs.pendentes != '0' }}
+        if: ${{ env.RUN_WORKER == 'true' && steps.fila.outputs.runnable != '0' }}
         env:
           KEDU_OCR_REPORT_LABEL: Após o processamento
           KEDU_DATABASE: postgres
