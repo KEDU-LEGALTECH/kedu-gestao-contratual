@@ -2,6 +2,7 @@
 export function pendingReason(row:any):{code:string;label:string;action:string}|undefined {
  if(row.reviewReason?.code==='invalid_identifier')return {code:'invalid_identifier',label:'Identificador lido com dígitos inválidos',action:'Confira o identificador no documento cadastral. Se o número estiver incorreto no GLPI, esclareça a referência no chamado.'};
  if(row.reviewReason?.code==='reference_conflict')return {code:'reference_conflict',label:'Corrigir referência no GLPI',action:'Confirme a taxa aplicável no chamado e registre a referência correta.'};
+ if(row.reviewReason?.code==='party_unresolved')return {code:'party_unresolved',label:'Empresa de referência a esclarecer',action:'Identifique no chamado qual das empresas contratantes corresponde a este campo. Os valores e as fontes foram preservados; outra rodada de OCR não resolve esta dúvida.'};
  if(row.status==='not_applicable'||row.status==='ambiguous')return;
  const reason=row.missingReason;
  const make=(code:string,label:string,action:string)=>({code,label,action});

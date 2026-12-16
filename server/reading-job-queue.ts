@@ -17,7 +17,7 @@ export class ReadingJobQueue {
  private ready:Promise<unknown>;
  /** staleAfterMs: a running job is taken back only after this long without progress. 0 (one long-lived
   * process) resumes every running job at once; serverless instances overlap and must wait. */
- constructor(db:DatabaseSync|Sql,private time=()=>Date.now(),private staleAfterMs=0,private recoveryVersion='') {
+ constructor(db:DatabaseSync|Sql,private time=()=>Date.now(),private staleAfterMs=0,private recoveryVersion='',private retryDelayMs=10*60000) {
   this.sql=db instanceof DatabaseSync?sqliteSql(db):db;
   // A failed recovery must not reject every later call: runReadingCycle recovers again on each pass.
   this.ready=this.recoverStale().catch(error=>console.error('Retomada da fila de leitura falhou:',error?.message||error));
@@ -34,7 +34,7 @@ export class ReadingJobQueue {
    return work();
   });
  }
- /** reopenFailed: a file still needs recovery. A job marked done reopens now; an exhausted one once a day. */
+ /** Digital failures can reopen daily. Exhausted OCR needs a replacement, explicit action or new reader revision. */
  enqueue(demand:string,hash:string,reopenCompleted=false,reopenFailed=false,deferredOcr=false,targetedOcr=false,replacement=false) {
   const at=this.time();
   return this.serialized(async()=>{
@@ -60,7 +60,7 @@ export class ReadingJobQueue {
     }
    }
    if(reopenCompleted)await this.sql.run("UPDATE reading_jobs SET state='queued',attempts=0,available_at=?,updated=?,last_error='targeted-fields' WHERE demand_id=? AND ticket_hash=? AND (state='done' OR (state='exhausted' AND (?=0 OR last_error NOT LIKE 'ocr-worker:%')))",at,at,demand,hash,targetedOcr&&!replacement?1:0);
-   if(reopenFailed)await this.sql.run("UPDATE reading_jobs SET state='queued',attempts=0,available_at=?,updated=?,last_error='' WHERE demand_id=? AND ticket_hash=? AND (state='done' OR (state='exhausted' AND updated<=?))",at,at,demand,hash,at-24*3600000);
+   if(reopenFailed)await this.sql.run("UPDATE reading_jobs SET state='queued',attempts=0,available_at=?,updated=?,last_error='' WHERE demand_id=? AND ticket_hash=? AND (state='done' OR (state='exhausted' AND updated<=? AND last_error NOT LIKE 'ocr-worker:%'))",at,at,demand,hash,at-24*3600000);
    // A hosted API cannot perform OCR. Keep the handoff across scans and retries;
    // real digital work may explicitly reclaim a mixed demand for the API.
    // A legacy API attempt is not an OCR attempt. Hand it over once without waiting a day;
@@ -97,6 +97,16 @@ export class ReadingJobQueue {
    WHERE j.state IN('queued','retry') AND j.available_at<=? ${scope} ${apiOnly?"AND j.last_error NOT LIKE 'ocr-worker:%'":''} ORDER BY j.available_at,j.demand_id LIMIT 1)
    AND state IN('queued','retry') AND NOT EXISTS(SELECT 1 FROM reading_jobs WHERE state='running') RETURNING *`,this.owner,at,at));
  }
+ /** Earliest eligible deferred job; never wait while another worker owns a job. */
+ async nextDeferredAt(){
+  await this.ready;
+  const pending=awaitingOcrSql(this.sql.dialect);
+  const initial=this.sql.dialect==='postgres'?"f.extracted::jsonb->'triageOnly'='true'::jsonb":"json_extract(f.extracted,'$.triageOnly')=1";
+  const row=await this.sql.one(`SELECT MIN(j.available_at) AS due FROM reading_jobs j WHERE j.state IN('queued','retry')
+   AND NOT EXISTS(SELECT 1 FROM reading_jobs WHERE state='running')
+   AND (j.last_error='ocr-worker:targeted-fields' OR EXISTS(SELECT 1 FROM processing_files f WHERE f.demand_id=j.demand_id AND ${currentReadingFileSql()} AND (${pending} OR ${initial})))`);
+  return row?.due==null?null:Number(row.due);
+ }
  /** temporary: the machine, not the file, prevented the reading (low memory, reader unavailable).
   * Such an attempt is retried later without counting towards exhaustion. */
  async finish(job:{demand_id:string;ticket_hash:string;attempts:number;progress?:number;last_error?:string},outcome:'done'|'retry'|'superseded',reason='',progress?:number,temporary=false) {
@@ -105,7 +115,7 @@ export class ReadingJobQueue {
   if(job.last_error?.startsWith(ocrOwner))reason=ocrOwner+reason;
   const advanced=progress!==undefined&&progress>(job.progress||0),attempts=advanced?0:temporary&&outcome==='retry'?Math.max(0,job.attempts-1):job.attempts;
   const state=outcome==='retry'&&attempts>=3?'exhausted':outcome;
-  const at=this.time(),due=advanced?at:at+10*60000*2**Math.max(0,attempts-1);
+  const at=this.time(),due=advanced?at:at+this.retryDelayMs*2**Math.max(0,attempts-1);
   await this.sql.run("UPDATE reading_jobs SET state=?,attempts=?,progress=max(progress,?),available_at=?,owner=NULL,updated=?,last_error=? WHERE demand_id=? AND ticket_hash=? AND owner=? AND state='running'",state,attempts,progress||0,due,at,reason.slice(0,1000),job.demand_id,job.ticket_hash,this.owner);
  }
 }

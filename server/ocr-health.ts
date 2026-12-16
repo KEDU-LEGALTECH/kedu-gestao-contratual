@@ -1,6 +1,7 @@
 import type {Sql} from './sql.js';
 import {currentReadingFileSql} from './current-reading-file.js';
-import {contractReadingScope} from './contract-reading-scope.js';
+import {targetedReadingTargets} from './targeted-reading.js';
+import {isFilledContract,contractReadingScope} from './contract-reading-scope.js';
 
 const monitorKey='ocrMonitor:v1';
 export type OcrMonitor={waitingSince?:string;lastStartedAt?:string;lastHeartbeatAt?:string;lastFinishedAt?:string;lastProgressAt?:string;outcome?:'running'|'completed'|'paused'|'failed'};
@@ -14,8 +15,20 @@ export async function pendingOcrWork(sql:Sql){
   const reading=JSON.parse(f.extracted);
   return reading.awaitingOcr||reading.incomplete||reading.pendingPages?.length||contractReadingScope(f.name,{extracted:f.extracted,byteLength:1}).needsWork;
  });
- const targets=await sql.all(`SELECT j.demand_id,j.updated AS created FROM reading_jobs j JOIN demands d ON d.id=j.demand_id JOIN glpi_tickets t ON t.external_id=d.glpi_id WHERE ${open} AND j.ticket_hash=t.hash AND j.state IN ('queued','retry','running','exhausted') AND j.last_error='ocr-worker:targeted-fields'`);
- return [...files.map(f=>({demand_id:f.demand_id,created:f.created,kind:'file'})),...targets.map(j=>({...j,kind:'targeted'}))];
+ const targets=await sql.all(`SELECT j.demand_id,j.updated AS created,p.result FROM reading_jobs j JOIN demands d ON d.id=j.demand_id JOIN glpi_tickets t ON t.external_id=d.glpi_id LEFT JOIN contract_processing p ON p.demand_id=j.demand_id AND p.ticket_hash=t.hash WHERE ${open} AND j.ticket_hash=t.hash AND j.state IN ('queued','retry','running','exhausted') AND j.last_error='ocr-worker:targeted-fields'`);
+ // A queue reservation can outlive its targeted fields (e.g. only a partial
+ // supporting PDF remains). Count actual current contract targets, not the tag.
+ const ids=[...new Set(targets.map(j=>j.demand_id))];
+ const candidates=ids.length?await sql.all(`SELECT f.demand_id,f.name,f.extracted FROM processing_files f JOIN demands d ON d.id=f.demand_id JOIN glpi_tickets t ON t.external_id=d.glpi_id WHERE ${currentReadingFileSql('f','t.hash')} AND f.demand_id IN (${ids.map(()=>'?').join(',')})`,...ids):[];
+ const eligible=targets.filter(j=>{
+  let comparisons:any[];try{comparisons=JSON.parse(j.result||'{}').comparisons||[];}catch{return false;}
+  return candidates.some(f=>{
+   if(f.demand_id!==j.demand_id)return false;
+   let r:any;try{r=JSON.parse(f.extracted);}catch{return false;}
+   return !r.problem&&!r.triageOnly&&isFilledContract(r.text||'',f.name)&&targetedReadingTargets(f.name,r,comparisons).length>0;
+  });
+ });
+ return [...files.map(f=>({demand_id:f.demand_id,created:f.created,kind:'file'})),...eligible.map(j=>({demand_id:j.demand_id,created:j.created,kind:'targeted'}))];
 }
 export async function recordOcrMonitor(sql:Sql,event:'started'|'heartbeat'|'progress'|'completed'|'paused'|'failed',at=new Date().toISOString()){
  await sql.transaction(async()=>{
@@ -37,10 +50,11 @@ export function ocrOperatingMinutes(since:number,now:number){
  for(let d=start;d<=now;d+=day)minutes+=Math.max(0,Math.min(now,d+(22*60+43)*60000)-Math.max(since,d+(10*60+13)*60000))/60000;
  return minutes;
 }
-export function ocrHealth(m:OcrMonitor,pending:number,paused:boolean,oldest:number,now=Date.now()){
+export function ocrHealth(m:OcrMonitor,pending:number,paused:boolean,oldest:number,now=Date.now(),exhausted=false){
  const lastProgress=Date.parse(m.lastProgressAt||''),lastHeartbeat=Date.parse(m.lastHeartbeatAt||'');
  const base={pending,lastProgressAt:m.lastProgressAt||null,lastFinishedAt:m.lastFinishedAt||null};
  if(!pending)return {...base,state:'idle',message:'Nenhum arquivo ou releitura direcionada aguardando OCR neste acesso.'};
+ if(exhausted)return {...base,state:'stalled',message:'A leitura automática atingiu o limite de tentativas sem concluir o conteúdo. Os originais e as páginas pendentes foram preservados. É necessária recuperação interna do arquivo; repetir sincronização não resolve esta pendência.'};
  if(paused)return {...base,state:'paused',message:'A leitura automática está pausada. A fila será retomada quando o administrador reativar a leitura.'};
  const minute=(now%86400000)/60000,inWindow=minute>=613&&minute<=1363;
  if(!inWindow&&m.outcome==='running'&&Number.isFinite(lastHeartbeat)&&now-lastHeartbeat<20*60000&&Number.isFinite(lastProgress)&&now-lastProgress<120*60000)return {...base,state:'waiting',message:'O leitor automático está em execução. Um lote atrasado pode continuar fora dos horários preferenciais; não é necessário reenviar arquivos.'};
@@ -59,5 +73,7 @@ export async function scopedOcrHealth(sql:Sql,authorizedIds:Set<string>,now=Date
  const saved=await sql.one('SELECT value FROM settings WHERE key=?',monitorKey);
  const paused=(await sql.one('SELECT value FROM settings WHERE key=?','documentReadingPaused'))?.value==='true';
  const dates=work.map(w=>typeof w.created==='number'||/^\d{12,}$/.test(String(w.created))?Number(w.created):Date.parse(w.created)).filter(Number.isFinite);
- return ocrHealth(saved?JSON.parse(saved.value):{},work.length,paused,dates.length?Math.min(...dates):now,now);
+ const ids=[...new Set(work.map(w=>w.demand_id))];
+ const blocked=ids.length?new Set((await sql.all(`SELECT j.demand_id FROM reading_jobs j JOIN demands d ON d.id=j.demand_id JOIN glpi_tickets t ON t.external_id=d.glpi_id WHERE j.ticket_hash=t.hash AND j.state='exhausted' AND j.demand_id IN (${ids.map(()=>'?').join(',')})`,...ids)).map(j=>j.demand_id)):new Set();
+ return ocrHealth(saved?JSON.parse(saved.value):{},work.length,paused,dates.length?Math.min(...dates):now,now,ids.length>0&&ids.every(id=>blocked.has(id)));
 }

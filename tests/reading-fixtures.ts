@@ -56,3 +56,19 @@ export function mixedReadingPdf() {
  parts.push(Buffer.from(`xref\n0 ${objects.length+1}\n0000000000 65535 f \n`+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+`trailer\n<< /Size ${objects.length+1} /Root 1 0 R >>\nstartxref\n${position}\n%%EOF`));
  return Buffer.concat(parts);
 }
+
+
+/** Synthetic evidence and qualification layouts used by the recovery regressions. */
+export function savedPageEvidenceFixture(rate='11,84%'){
+ return {version:4,text:'Taxa de remuneração: '+rate+'\n\nLEITURA ADICIONAL — PADDLEOCR / OPENCV\nTaxa de remuneração: '+rate,
+  fields:{remuneracao:[rate]},method:'OCR de página PDF',ocrEngine:'Tesseract + PaddleOCR',problem:'',needsReview:true,confidence:70};
+}
+export function qualifiedAddressFixture(){
+ return 'CONTRATADA: ESCOLA FICTÍCIA LTDA, inscrita no CNPJ 11.444.777/0001-61, com sede na Loteamento Exemplo, nº 10, Bairro: Centro, na cidade de Maceió - AL, CEP: 57000-000, neste ato representada por sua administradora.';
+}
+export async function rotatedReadingImage(rotation:90|270){
+ const {default:sharp}=await import('sharp');
+ return sharp(readingImage().toBuffer('image/png')).rotate(rotation).png().toBuffer();
+}
+
+export const abbreviatedAddressFixture=()=>qualifiedAddressFixture().replace('Loteamento Exemplo','R. Exemplo');

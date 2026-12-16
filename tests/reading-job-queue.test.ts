@@ -199,3 +199,31 @@ test('identificação inicial esgotada é entregue ao worker uma vez com histór
   await q.enqueue('initial','hash',false,true,true);assert.equal((db.prepare('SELECT attempts FROM reading_jobs').get() as any).attempts,1);assert.equal((db.prepare('SELECT count(*) n FROM settings').get() as any).n,1);
  }finally{db.close();}
 });
+
+
+test('OCR esgotado não reabre no dia seguinte sem nova versão; substituição explícita pode retomar',async()=>{
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
+ db.exec('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE processing_files(demand_id TEXT,ticket_hash TEXT,document_id TEXT,extracted TEXT)');
+ let time=1000;const q=new ReadingJobQueue(db,()=>time,60000,'',60000);
+ try{
+  await q.enqueue('finite','hash',false,true,true,true);
+  for(let i=0;i<3;i++){const job=(await q.claim(true))!;assert.ok(job);await q.finish(job,'retry','targeted-fields');time+=300000;}
+  time+=2*86400000;await q.enqueue('finite','hash',true,true,true,true);
+  assert.equal((db.prepare('SELECT state FROM reading_jobs').get() as any).state,'exhausted');
+  assert.equal(await q.claim(true),undefined);
+  await q.enqueue('finite','hash',true,true,true,true,true);
+  assert.equal((db.prepare('SELECT state FROM reading_jobs').get() as any).state,'queued');
+ }finally{db.close();}
+});
+
+test('espera de OCR usa apenas jobs elegíveis e não ocupa tarefa de outro worker',async()=>{
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync('migrations/017.sql','utf8'));db.exec(readFileSync('migrations/018.sql','utf8'));
+ db.exec('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE processing_files(demand_id TEXT,ticket_hash TEXT,document_id TEXT,extracted TEXT)');
+ let time=1000;const q=new ReadingJobQueue(db,()=>time,60000,'',60000);
+ try{
+  await q.enqueue('ocr','hash',true,false,true,true);const j=(await q.claim(true))!;
+  assert.equal(await q.nextDeferredAt(),null);await q.finish(j,'retry','targeted-fields');
+  assert.equal(await q.nextDeferredAt(),61000);time=61000;assert.ok(await q.claim(true));
+  assert.equal(await q.nextDeferredAt(),null);
+ }finally{db.close();}
+});

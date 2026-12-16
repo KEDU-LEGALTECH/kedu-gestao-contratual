@@ -382,7 +382,10 @@ export async function readDocumentRegion(bytes:Buffer,name:string,region:Reading
  }
  const metadata=await sharp(png).metadata(),width=metadata.width!,height=metadata.height!;
  const left=Math.floor(region.x*width),top=Math.floor(region.y*height);
- const cropped=await sharp(png).extract({left,top,width:Math.min(width-left,Math.max(1,Math.round(region.width*width))),height:Math.min(height-top,Math.max(1,Math.round(region.height*height)))}).rotate(region.rotation).resize({width:2400,height:2400,fit:'inside'}).png().toBuffer();
+ const section=await sharp(png).extract({left,top,width:Math.min(width-left,Math.max(1,Math.round(region.width*width))),height:Math.min(height-top,Math.max(1,Math.round(region.height*height)))}).png().toBuffer();
+ // Materialize the crop: sharp otherwise applies a 90/270° rotation before
+ // extract(), making a valid portrait crop exceed the rotated dimensions.
+ const cropped=await sharp(section).rotate(region.rotation).resize({width:2400,height:2400,fit:'inside'}).png().toBuffer();
  const reading=await image(cropped);
  return {...reading,needsReview:true,method:'OCR de região',warnings:[`Trecho da página ${region.page}. Resultado auxiliar: confira no original antes de corrigir qualquer campo.`]};
 }

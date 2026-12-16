@@ -527,3 +527,14 @@ Uma leitura parcial ou aguardando OCR de arquivo genérico também retoma a leit
 integral, em vez de voltar à identificação inicial da capa. As páginas já salvas
 permanecem disponíveis e um contrato encontrado nas páginas seguintes volta ao
 fluxo normal de conferência.
+
+
+### Recuperação limitada e evidências de páginas
+
+A conferência aproveita o texto e a localização de páginas já persistidas para o mesmo SHA-256 e a mesma versão de leitor. Falhas, páginas incompletas e observações conflitantes não confirmam campos. Os valores do GLPI não são entradas da recuperação.
+
+O worker mantém o limite existente de dez minutos por ciclo. Durante esse orçamento, aguarda retentativas elegíveis em intervalos curtos, com heartbeat, sem criar novos agendamentos. O limite de três tentativas sem progresso permanece. Uma tarefa de OCR esgotada não é reaberta diariamente: precisa de nova versão de documento/chamado, substituição explícita ou revisão do leitor, com histórico preservado.
+
+O monitor conta releitura direcionada apenas quando ainda existe um alvo elegível em contrato vigente. Uma reserva antiga não equivale a uma releitura pendente. Arquivos parciais continuam contabilizados mesmo sem alvos direcionados. Quando todas as demandas pendentes esgotaram tentativas, o alerta informa recuperação interna em vez de prometer outra rodada.
+
+Não se deve sincronizar repetidamente nem reenviar documentos para contornar página sem texto reconhecido. Preservar o original e a pendência; fila vazia não equivale a homologação jurídica ou ausência de divergências.
